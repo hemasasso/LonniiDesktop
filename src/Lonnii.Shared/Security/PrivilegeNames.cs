@@ -167,6 +167,10 @@ public static class Priv
         public const string ViewResultat = "can_view_resultat";
         public const string EditResultatDonnees = "can_edit_resultat_donnees";
 
+        /// <summary>États financiers > Grand livre: every account's movements over a period, printable.
+        /// Desktop-only (user, 2026-11-28).</summary>
+        public const string ViewGrandLivre = "can_view_grand_livre";
+
         // prestations
         public const string ViewPrestations = "can_view_prestations";
         public const string ViewPrestationsClients = "can_view_prestations_clients";
@@ -240,10 +244,27 @@ public static class Priv
         public const string ManageDonneesEspace = "can_manage_donnees_espace";
         public const string ViewConnexion = "can_view_connexion";
 
+        // 2026-11-30: split off ManageRecuFacture, which used to cover all three "Configurer" screens.
+        public const string ManageParametresVente = "can_manage_parametres_vente";
+        public const string ManageParametresStock = "can_manage_parametres_stock";
+        /// <summary>This computer's own settings: its name and classic / touch POS mode.</summary>
+        public const string ManagePoste = "can_manage_poste";
+
         public static readonly IReadOnlyList<string> ConfigurationSections =
         [
-            ManageDevise, ManageRecuFacture, ManageEcranClient, ManageBilanAutomatique,
-            ViewConsommation, ManageDonneesEspace, ViewConnexion,
+            ManageDevise, ManageParametresVente, ManageParametresStock, ManageRecuFacture, ManagePoste,
+            ManageEcranClient, ManageBilanAutomatique, ViewConsommation, ManageDonneesEspace, ViewConnexion,
         ];
+
+        /// <summary>
+        /// A privilege added after shops were already using its parent: the first time it appears in a
+        /// database, everyone who held the parent receives it too, so nobody loses a screen on the update
+        /// (DatabaseSeeder). Never re-applied afterwards - an admin may then take it away.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> InheritedOnCreation = new Dictionary<string, string>
+        {
+            [ManageParametresVente] = ManageRecuFacture,
+            [ManageParametresStock] = ManageRecuFacture,
+        };
     }
 }

@@ -126,7 +126,103 @@ public class LonniiApiClient
     }
 
     /// <summary>The bearer token from the last successful sign-in.</summary>
-    public void SetAccessToken(string? token) => _accessToken = token;
+    public void SetAccessToken(string? token)
+    {
+        _accessToken = token;
+        _accessTokenExpiry = token is null ? null : ExpiryOf(token);
+    }
+
+    private DateTime? _accessTokenExpiry;
+    private readonly SemaphoreSlim _renewLock = new(1, 1);
+
+    /// <summary>
+    /// The sign-in is over and could not be renewed (account blocked, password changed, token too old, or
+    /// the server no longer knows the espace session). The app tells the user and goes back to sign-in.
+    /// </summary>
+    public static event Action<string>? SessionExpired;
+
+    /// <summary>Calls that are themselves a sign-in: a 401 there is a wrong password, not an expired session.</summary>
+    private static bool IsSignInCall(string url) =>
+        url.StartsWith("api/auth/login", StringComparison.OrdinalIgnoreCase)
+        || url.StartsWith("api/auth/refresh", StringComparison.OrdinalIgnoreCase)
+        || url.StartsWith("api/auth/register", StringComparison.OrdinalIgnoreCase)
+        || url.StartsWith("api/auth/forgot", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A token lasts 12 hours; a till stays open for days. Renewed shortly before it runs out, so a
+    /// screen opened the next morning still works (it answered "Erreur serveur (401)" before).
+    /// </summary>
+    private async Task EnsureFreshTokenAsync(string url, CancellationToken ct)
+    {
+        if (_accessToken is not { } token || IsSignInCall(url)) return;
+        if (_accessTokenExpiry is { } expiry && expiry - DateTime.UtcNow > TimeSpan.FromMinutes(30)) return;
+        await RenewTokenAsync(token, ct);
+    }
+
+    /// <summary>
+    /// Trades <paramref name="staleToken"/> for a new one (POST api/auth/refresh). True when the client now
+    /// holds a token newer than the stale one - renewed here, or by a call that got there first.
+    /// </summary>
+    private async Task<bool> RenewTokenAsync(string staleToken, CancellationToken ct)
+    {
+        if (_http.BaseAddress is null) return false;
+
+        await _renewLock.WaitAsync(ct);
+        try
+        {
+            if (_accessToken != staleToken) return _accessToken is not null;
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, "api/auth/refresh");
+            request.Headers.Authorization = new("Bearer", staleToken);
+            request.Headers.Add("x-device-id", DeviceIdentity.Current);
+
+            using var response = await _http.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode) return false;
+
+            var login = await response.Content.ReadFromJsonAsync<LoginResponse>(JsonOptions, ct);
+            if (login?.AccessToken is not { Length: > 0 } fresh) return false;
+
+            // Signed out meanwhile: do not bring the session back.
+            if (_accessToken != staleToken) return false;
+            SetAccessToken(fresh);
+            return true;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException)
+        {
+            return false;
+        }
+        finally
+        {
+            _renewLock.Release();
+        }
+    }
+
+    /// <summary>The "exp" of a JWT, read without checking it (the server checks); null if unreadable.</summary>
+    private static DateTime? ExpiryOf(string token)
+    {
+        var parts = token.Split('.');
+        if (parts.Length < 2) return null;
+        var payload = parts[1].Replace('-', '+').Replace('_', '/');
+        payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+        try
+        {
+            using var doc = JsonDocument.Parse(Convert.FromBase64String(payload));
+            return doc.RootElement.TryGetProperty("exp", out var exp) && exp.TryGetInt64(out var seconds)
+                ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime
+                : null;
+        }
+        catch (Exception e) when (e is FormatException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A 401 on a call made with the current token: the session is over.</summary>
+    private void ReportExpired(string? sentToken, string url, string? message)
+    {
+        if (sentToken is null || sentToken != _accessToken || IsSignInCall(url)) return;
+        SessionExpired?.Invoke(message ?? "Votre session a expiré.");
+    }
 
     /// <summary>The group session token sent as <c>x-group-session</c>.</summary>
     public void SetGroupSession(string? token) => _groupSession = token;
@@ -339,6 +435,12 @@ public class LonniiApiClient
     /// <summary>Sets the espace colour; null goes back to the Lonnii blue. Group admin only.</summary>
     public Task<GroupeDto> UpdateGroupeColorAsync(string? color, CancellationToken ct = default) =>
         SendAsync<GroupeDto>(HttpMethod.Put, "api/groupe/color", new UpdateGroupeColorRequest(color), ct);
+
+    /// <summary>The shop's activity (Ventes régulières, Services...) and the services stock switch.</summary>
+    /// <param name="password">The admin's password, required when a type already chosen changes.</param>
+    public Task<GroupeDto> UpdateActivityTypeAsync(string activityType, bool servicesStock, string? password = null,
+        CancellationToken ct = default) =>
+        SendAsync<GroupeDto>(HttpMethod.Put, "api/groupe/activity", new UpdateActivityTypeRequest(activityType, servicesStock, password), ct);
 
     /// <summary>Asks the shop to change its colour, from afar (empty = the Lonnii blue).</summary>
     public Task QueueGroupeColorAsync(string senderId, string? color, CancellationToken ct = default) =>
@@ -585,6 +687,10 @@ public class LonniiApiClient
 
     public Task<ServeurDto> UpdateServeurAsync(string id, SaveServeurRequest request, CancellationToken ct = default) =>
         SendAsync<ServeurDto>(HttpMethod.Put, $"api/ventes/serveurs/{id}", request, ct);
+
+    /// <summary>Past sales keep the name they were made with.</summary>
+    public Task DeleteServeurAsync(string id, CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Delete, $"api/ventes/serveurs/{id}", null, ct);
 
     // --- Ventes ---
 
@@ -868,6 +974,12 @@ public class LonniiApiClient
     public Task SetStockDebutAsync(StockSnapshotRequest request, CancellationToken ct = default) =>
         SendAsync(HttpMethod.Put, "api/bilan/stock-snapshot", request, ct);
 
+    /// <summary>États financiers > Grand livre over a period; <paramref name="compte"/> limits it to one account number.</summary>
+    public Task<GrandLivreResponse> GetGrandLivreAsync(DateOnly du, DateOnly au, string? compte = null, CancellationToken ct = default) =>
+        GetAsync<GrandLivreResponse>($"api/bilan/grand-livre?du={du:yyyy-MM-dd}&au={au:yyyy-MM-dd}"
+            + (string.IsNullOrWhiteSpace(compte) ? string.Empty : $"&compte={Uri.EscapeDataString(compte)}")
+            + $"&tzOffsetMinutes={LocalTzOffsetMinutes()}", ct);
+
     public Task<ComptabiliteParametresDto> GetComptabiliteParametresAsync(CancellationToken ct = default) =>
         GetAsync<ComptabiliteParametresDto>("api/bilan/parametres", ct);
 
@@ -918,6 +1030,10 @@ public class LonniiApiClient
     /// <summary>This machine's offset from UTC right now, so the server files attendance
     /// under the shop's calendar day and reads Programme hours as local time.</summary>
     private static int UtcOffsetMinutes => (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes;
+
+    /// <summary>Remote assistance open (or just closed) on this computer, with RustDesk's ID once known.</summary>
+    public Task ReportAssistanceAsync(string sessionId, string? rustDeskId, bool open, CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Post, "api/assistance", new AssistanceReportRequest(sessionId, rustDeskId, open), ct);
 
     public Task SendPresenceAsync(string? module, CancellationToken ct = default) =>
         SendAsync(HttpMethod.Post, "api/audit/presence",
@@ -1211,6 +1327,8 @@ public class LonniiApiClient
         if (_http.BaseAddress is null)
             throw new ApiException("Aucun serveur configuré", HttpStatusCode.ServiceUnavailable);
 
+        await EnsureFreshTokenAsync(url, ct);
+        var sentToken = _accessToken;
         using var request = new HttpRequestMessage(method, url) { Content = content };
 
         if (_accessToken is not null)
@@ -1250,6 +1368,8 @@ public class LonniiApiClient
 
         if (response.StatusCode == HttpStatusCode.Locked)
             LicenceLocked?.Invoke(error?.Error ?? "La licence de cet espace a expiré.");
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            ReportExpired(sentToken, url, error?.Error);
 
         throw new ApiException(
             error?.Error ?? $"Erreur serveur ({(int)response.StatusCode})",
@@ -1352,6 +1472,8 @@ public class LonniiApiClient
         if (_http.BaseAddress is null)
             throw new ApiException("Aucun serveur configuré", HttpStatusCode.ServiceUnavailable);
 
+        await EnsureFreshTokenAsync(url, ct);
+        var sentToken = _accessToken;
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
         using var form = new MultipartFormDataContent();
         using var fileContent = new ByteArrayContent(content);
@@ -1392,6 +1514,9 @@ public class LonniiApiClient
                 ApiError? error = null;
                 try { error = await response.Content.ReadFromJsonAsync<ApiError>(JsonOptions, ct); }
                 catch { /* fall through to a generic message */ }
+
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                    ReportExpired(sentToken, url, error?.Error);
 
                 throw new ApiException(
                     error?.Error ?? $"Erreur serveur ({(int)response.StatusCode})",
@@ -1438,40 +1563,18 @@ public class LonniiApiClient
         if (_http.BaseAddress is null)
             throw new ApiException("Aucun serveur configuré", HttpStatusCode.ServiceUnavailable);
 
-        using var request = new HttpRequestMessage(method, url);
+        await EnsureFreshTokenAsync(url, ct);
+        var sentToken = _accessToken;
+        var response = await SendOnceAsync(method, url, body, ct);
 
-        if (body is not null)
-            request.Content = JsonContent.Create(body, options: JsonOptions);
-
-        if (_accessToken is not null)
-            request.Headers.Authorization = new("Bearer", _accessToken);
-
-        if (_groupSession is not null)
-            request.Headers.Add("x-group-session", _groupSession);
-
-        // Sent on every call, not only when opening a workspace: the server uses it to
-        // recognise the machine, and a request that arrives without it looks exactly like
-        // a copied installation trying to stay quiet.
-        request.Headers.Add("x-device-id", DeviceIdentity.Current);
-        if (DeviceIdentity.Hardware is { } hw) request.Headers.Add("x-device-hw", hw);
-        AddDeviceDescription(request);
-
-        HttpResponseMessage response;
-        try
+        // Refused although the clock said the token was fine (server restarted with the till open, clocks
+        // apart): renew once and try again before giving up.
+        if (response.StatusCode == HttpStatusCode.Unauthorized && sentToken is not null && !IsSignInCall(url)
+            && await RenewTokenAsync(sentToken, ct))
         {
-            response = await _http.SendAsync(request, ct);
-        }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        {
-            throw new ApiException(
-                "Le serveur ne répond pas. Vérifiez que l'ordinateur hôte est allumé et connecté au réseau.",
-                HttpStatusCode.RequestTimeout);
-        }
-        catch (HttpRequestException e)
-        {
-            throw new ApiException(
-                $"Impossible de joindre le serveur ({BaseAddress}). Vérifiez le réseau local.\n\n{e.Message}",
-                HttpStatusCode.ServiceUnavailable);
+            response.Dispose();
+            sentToken = _accessToken;
+            response = await SendOnceAsync(method, url, body, ct);
         }
 
         // From afar, a change is kept on the Lonnii server for the shop (202). The screen's caller
@@ -1505,10 +1608,56 @@ public class LonniiApiClient
         if (response.StatusCode == HttpStatusCode.Locked)
             LicenceLocked?.Invoke(error?.Error ?? "La licence de cet espace a expiré.");
 
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            ReportExpired(sentToken, url, error?.Error);
+            throw new ApiException(
+                error?.Error ?? "Votre session a expiré. Reconnectez-vous.", response.StatusCode, error?.Required);
+        }
+
         throw new ApiException(
             error?.Error ?? $"Erreur serveur ({(int)response.StatusCode})",
             response.StatusCode,
             error?.Required);
+    }
+
+    private async Task<HttpResponseMessage> SendOnceAsync(
+        HttpMethod method, string url, object? body, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(method, url);
+
+        if (body is not null)
+            request.Content = JsonContent.Create(body, options: JsonOptions);
+
+        if (_accessToken is not null)
+            request.Headers.Authorization = new("Bearer", _accessToken);
+
+        if (_groupSession is not null)
+            request.Headers.Add("x-group-session", _groupSession);
+
+        // Sent on every call, not only when opening a workspace: the server uses it to
+        // recognise the machine, and a request that arrives without it looks exactly like
+        // a copied installation trying to stay quiet.
+        request.Headers.Add("x-device-id", DeviceIdentity.Current);
+        if (DeviceIdentity.Hardware is { } hw) request.Headers.Add("x-device-hw", hw);
+        AddDeviceDescription(request);
+
+        try
+        {
+            return await _http.SendAsync(request, ct);
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new ApiException(
+                "Le serveur ne répond pas. Vérifiez que l'ordinateur hôte est allumé et connecté au réseau.",
+                HttpStatusCode.RequestTimeout);
+        }
+        catch (HttpRequestException e)
+        {
+            throw new ApiException(
+                $"Impossible de joindre le serveur ({BaseAddress}). Vérifiez le réseau local.\n\n{e.Message}",
+                HttpStatusCode.ServiceUnavailable);
+        }
     }
 }
 

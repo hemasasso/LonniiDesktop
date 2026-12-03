@@ -66,6 +66,20 @@ public static class PrivilegeEndpoints
         // Gestion entries are only reachable at all when the group has gestion access.
         if (!gestionAccess) gestion = [];
 
+        // A services shop without its "Gérer aussi un stock" switch still needs the screen - its
+        // prestations are created there - so the pill is renamed, not removed. Same key, same
+        // privilege: only the words change (the screen hides its stock-only parts itself).
+        // Its sales are invoices for prestations: "Ventes" reads "Facturation" (user, 2026-11-28).
+        if (ActivityTypes.HidesStock(groupe.DesktopActivityType, groupe.DesktopServicesStock))
+            gestion = gestion
+                .Select(e => e.Key switch
+                {
+                    "gestion-de-stock" => e with { Label = "Prestations", Description = "Vos prestations et leurs prix" },
+                    "ventes" => e with { Label = "Facturation", Description = "Facturez vos prestations" },
+                    _ => e,
+                })
+                .ToList();
+
         var sections = AppMenu.GestionSections
             .Select(s => new MenuSectionDto(
                 s.Id, s.Label, s.Description, s.Accent,

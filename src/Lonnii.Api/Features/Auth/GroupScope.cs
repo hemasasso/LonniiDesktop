@@ -41,7 +41,8 @@ public class GroupScopeFilter(
     GroupSessionService sessions,
     PrivilegeResolver privileges,
     LicenceGuard licence,
-    GroupScope scope) : IEndpointFilter
+    GroupScope scope,
+    Lonnii.Api.Features.Admin.ShopPresence presence) : IEndpointFilter
 {
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -56,7 +57,7 @@ public class GroupScopeFilter(
         // the request's data comes from a shop's copy.
         var account = await control.Db.Users
             .Where(u => u.IdUser == userId)
-            .Select(u => new { u.IsBlocked, u.PasswordChangedAt })
+            .Select(u => new { u.IsBlocked, u.PasswordChangedAt, u.Email, u.FirstName, u.LastName })
             .FirstOrDefaultAsync(ct);
 
         if (account is null)
@@ -103,7 +104,33 @@ public class GroupScopeFilter(
         scope.SessionToken = token;
         scope.Privileges = await privileges.ResolveAsync(session.UserId, session.GroupId, ct);
 
+        NotePresence(http, session.GroupId, token, userId, account.Email, account.FirstName, account.LastName);
+
         return await next(context);
+    }
+
+    /// <summary>
+    /// Notes who is working, for the dashboard's "Temps réel". On our server a caller works from afar or
+    /// on a phone-only shop; on a shop's host everyone is at the shop, except a change made from afar
+    /// that the host replays on itself (marked by <see cref="Lonnii.Api.Features.Remote.RemoteRequestReplayer"/>):
+    /// that person was already seen on our server.
+    /// </summary>
+    private void NotePresence(HttpContext http, string groupId, string token, string userId,
+        string? email, string? firstName, string? lastName)
+    {
+        string kind;
+        if (presence.IsServer)
+            kind = Lonnii.Api.Features.Remote.RemoteSessionTokens.IsRemote(token)
+                ? Lonnii.Api.Features.Admin.ShopConnectionKinds.Remote
+                : Lonnii.Api.Features.Admin.ShopConnectionKinds.PhoneOnly;
+        else if (http.Request.Headers.ContainsKey(Lonnii.Api.Features.Remote.RemoteRequestReplayer.ReplayHeader))
+            return;
+        else
+            kind = Lonnii.Api.Features.Admin.ShopConnectionKinds.Shop;
+
+        var name = string.Join(' ', new[] { firstName, lastName }.Where(n => !string.IsNullOrWhiteSpace(n))).Trim();
+        presence.Touch(http.Request, groupId, kind, userId, string.IsNullOrWhiteSpace(email) ? null : email,
+            name.Length == 0 ? null : name);
     }
 
     /// <summary>

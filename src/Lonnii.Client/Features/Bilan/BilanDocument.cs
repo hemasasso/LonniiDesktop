@@ -25,14 +25,16 @@ public static class BilanDocument
     /// prints from there once the printer is chosen. Printing to a PDF file works through the
     /// "Microsoft Print to PDF" printer the print dialog lists, which is how this also covers
     /// handing the statement to someone else as a file.</summary>
-    public static void Print(FlowDocument document, string jobName)
+    /// <param name="footer">When set, every page ends with "footer - page X / N" (FooterPaginator).</param>
+    public static void Print(FlowDocument document, string jobName, string? footer = null)
     {
         document.PageWidth = PrintPreviewWindow.A4.Width;
         document.PageHeight = PrintPreviewWindow.A4.Height;
-        document.PagePadding = new Thickness(36);
+        document.PagePadding = new Thickness(36, 36, 36, footer is null ? 36 : 44);
         document.ColumnWidth = double.PositiveInfinity;
 
-        var paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
+        DocumentPaginator paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
+        if (footer is not null) paginator = new FooterPaginator(paginator, footer);
         var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive);
         PrintPreviewWindow.Show(owner, paginator, jobName);
     }
@@ -108,6 +110,130 @@ public static class BilanDocument
 
         return doc;
     }
+
+    /// <summary>The grand livre: one block per account - balance brought forward, movements with a running
+    /// balance, account totals - then the general totals. Smaller type than the statements: it runs long.</summary>
+    public static FlowDocument BuildGrandLivre(GrandLivreResponse g, string company)
+    {
+        var doc = NewDocument();
+        doc.FontSize = 10;
+        doc.Blocks.Add(new Paragraph(new Run(company.ToUpperInvariant())) { FontSize = 12, Foreground = Muted, Margin = new Thickness(0) });
+        doc.Blocks.Add(new Paragraph(new Run("GRAND LIVRE")) { FontSize = 20, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 2, 0, 0) });
+        doc.Blocks.Add(new Paragraph(new Run(
+            // How sales are grouped only means something while they are fed automatically.
+            $"Du {g.Du:dd/MM/yyyy} au {g.Au:dd/MM/yyyy} - "
+            + (g.CalculAutomatique ? $"ventes {(g.ParVente ? "une par ligne" : "regroupées par jour")}" : "écritures saisies")
+            + $" - imprimé le {DateTime.Now:dd/MM/yyyy HH:mm}"))
+        { FontSize = 11, Foreground = Muted, Margin = new Thickness(0, 2, 0, 12) });
+
+        if (g.Comptes.Count == 0)
+        {
+            doc.Blocks.Add(Note("Aucun mouvement sur cette période.", warn: false));
+            return doc;
+        }
+
+        foreach (var c in g.Comptes)
+        {
+            doc.Blocks.Add(new Paragraph(new Run($"{c.Numero} — {c.Libelle}"))
+            {
+                FontSize = 12, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 14, 0, 4), KeepWithNext = true,
+            });
+
+            var table = new Table { CellSpacing = 0 };
+            // N° d'écriture first, as a journal-style grand livre shows it (both lines of an entry share it).
+            foreach (var star in new[] { 0.6, 1.2, 1.4, 4.0, 1.6, 1.6, 1.8 })
+                table.Columns.Add(new TableColumn { Width = new GridLength(star, GridUnitType.Star) });
+            var group = new TableRowGroup();
+            table.RowGroups.Add(group);
+
+            var header = new TableRow { Background = Brushes.WhiteSmoke };
+            foreach (var (text, right) in new[] { ("N°", false), ("Date", false), ("Pièce", false), ("Libellé", false), ("Débit", true), ("Crédit", true), ("Solde", true) })
+                header.Cells.Add(Cell(text, bold: true, right: right));
+            group.Rows.Add(header);
+
+            var report = new TableRow();
+            report.Cells.Add(Cell(string.Empty));
+            report.Cells.Add(Cell(g.Du.ToString("dd/MM/yyyy"), italic: true));
+            report.Cells.Add(Cell(string.Empty));
+            report.Cells.Add(Cell(c.Table == "resultat" ? "Solde reporté (depuis le 1er janvier)" : "Solde reporté", italic: true));
+            report.Cells.Add(Cell(string.Empty));
+            report.Cells.Add(Cell(string.Empty));
+            report.Cells.Add(Cell(GrandLivreSolde(c.SoldeOuverture), right: true, italic: true));
+            group.Rows.Add(report);
+
+            foreach (var l in c.Lignes)
+            {
+                var row = new TableRow();
+                row.Cells.Add(Cell(l.Numero?.ToString() ?? string.Empty));
+                row.Cells.Add(Cell(l.Date.ToString("dd/MM/yyyy")));
+                row.Cells.Add(Cell(l.Piece ?? string.Empty));
+                row.Cells.Add(Cell(l.Libelle));
+                row.Cells.Add(Cell(l.Debit > 0 ? Money.FormatPlain(l.Debit) : string.Empty, right: true));
+                row.Cells.Add(Cell(l.Credit > 0 ? Money.FormatPlain(l.Credit) : string.Empty, right: true));
+                row.Cells.Add(Cell(GrandLivreSolde(l.Solde), right: true));
+                group.Rows.Add(row);
+            }
+
+            var total = new TableRow { Background = Brushes.WhiteSmoke };
+            var label = Cell($"Totaux {c.Numero}", bold: true);
+            label.ColumnSpan = 4;
+            total.Cells.Add(label);
+            total.Cells.Add(Cell(Money.FormatPlain(c.TotalDebit), bold: true, right: true));
+            total.Cells.Add(Cell(Money.FormatPlain(c.TotalCredit), bold: true, right: true));
+            total.Cells.Add(Cell(GrandLivreSolde(c.SoldeCloture), bold: true, right: true));
+            foreach (var cell in total.Cells) { cell.BorderBrush = RuleBrush; cell.BorderThickness = new Thickness(0, 1, 0, 0); }
+            group.Rows.Add(total);
+
+            // 41 Clients: each client's own account with their totals (the detail stays on screen).
+            if (c.Tiers is { Count: > 0 } tiers)
+            {
+                var titre = new TableRow();
+                var titreCell = Cell($"Détail par client ({tiers.Count})", bold: true);
+                titreCell.ColumnSpan = 7;
+                titre.Cells.Add(titreCell);
+                group.Rows.Add(titre);
+                foreach (var t in tiers)
+                {
+                    var row = new TableRow();
+                    row.Cells.Add(Cell(string.Empty));
+                    row.Cells.Add(Cell(string.Empty));
+                    row.Cells.Add(Cell(t.Numero ?? string.Empty));
+                    row.Cells.Add(Cell(t.SoldeOuverture != 0 ? $"{t.Nom} (reporté {GrandLivreSolde(t.SoldeOuverture)})" : t.Nom));
+                    row.Cells.Add(Cell(Money.FormatPlain(t.TotalDebit), right: true));
+                    row.Cells.Add(Cell(Money.FormatPlain(t.TotalCredit), right: true));
+                    row.Cells.Add(Cell(GrandLivreSolde(t.SoldeCloture), right: true));
+                    group.Rows.Add(row);
+                }
+            }
+
+            doc.Blocks.Add(table);
+        }
+
+        // Totaux of the whole grand livre, laid out like an account's: solde 0 = it balances.
+        var totaux = new Table { CellSpacing = 0, Margin = new Thickness(0, 16, 0, 0) };
+        foreach (var star in new[] { 7.2, 1.6, 1.6, 1.8 })
+            totaux.Columns.Add(new TableColumn { Width = new GridLength(star, GridUnitType.Star) });
+        var totauxGroup = new TableRowGroup();
+        totaux.RowGroups.Add(totauxGroup);
+        var totauxRow = new TableRow { Background = Brushes.WhiteSmoke };
+        totauxRow.Cells.Add(Cell(GrandLivreTotauxLibelle(g), bold: true, right: true));
+        totauxRow.Cells.Add(Cell(Money.FormatPlain(g.TotalDebit), bold: true, right: true));
+        totauxRow.Cells.Add(Cell(Money.FormatPlain(g.TotalCredit), bold: true, right: true));
+        totauxRow.Cells.Add(Cell(GrandLivreSolde(g.TotalDebit - g.TotalCredit), bold: true, right: true));
+        foreach (var cell in totauxRow.Cells) { cell.BorderBrush = RuleBrush; cell.BorderThickness = new Thickness(0, 2, 0, 0); }
+        totauxGroup.Rows.Add(totauxRow);
+        doc.Blocks.Add(totaux);
+        return doc;
+    }
+
+    /// <summary>"Totaux du grand livre - équilibré", or the écart when débit and crédit differ.</summary>
+    public static string GrandLivreTotauxLibelle(GrandLivreResponse g) => g.TotalDebit == g.TotalCredit
+        ? "Totaux du grand livre - équilibré"
+        : $"Totaux du grand livre - écart {Money.FormatPlain(Math.Abs(g.TotalDebit - g.TotalCredit))}";
+
+    /// <summary>A balance as accountants write it: the amount, then D (débiteur) or C (créditeur).</summary>
+    public static string GrandLivreSolde(decimal solde) =>
+        solde == 0 ? "0" : $"{Money.FormatPlain(Math.Abs(solde))} {(solde > 0 ? "D" : "C")}";
 
     private static FlowDocument NewDocument() => new()
     {

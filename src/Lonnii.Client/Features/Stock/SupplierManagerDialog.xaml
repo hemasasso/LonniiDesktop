@@ -89,6 +89,7 @@
                       CanUserSortColumns="False"
                       MouseDoubleClick="Grid_DoubleClick" SelectionChanged="Grid_SelectionChanged">
                 <DataGrid.Columns>
+                    <DataGridTextColumn Header="N° compte" Binding="{Binding Supplier.CompteNumero}" Width="85" />
                     <DataGridTextColumn Header="Nom" Binding="{Binding Supplier.Name}" Width="*" />
                     <DataGridTextColumn Header="Contact" Binding="{Binding Supplier.ContactPerson}" Width="*" />
                     <DataGridTextColumn Header="Téléphone" Binding="{Binding Supplier.Phone}" Width="140" />

@@ -40,9 +40,12 @@ public partial class StockAdjustDialog : Window
 
     private static readonly SupplierDto NoSupplier = new("", "—", null, null, null, null, null, null, null, null, null, true);
 
-    public StockAdjustDialog(ProductDto product, IReadOnlyList<SupplierDto>? suppliers = null)
+    /// <param name="offerBulk">A débit de boisson: a product bought by the caisse can be counted in
+    /// caisses. Every other shop keeps counting in units, as it always did.</param>
+    public StockAdjustDialog(ProductDto product, IReadOnlyList<SupplierDto>? suppliers = null, bool offerBulk = false)
     {
         _product = product;
+        _offerBulk = offerBulk;
         InitializeComponent();
 
         // Only a product with a returnable emballage asks who delivered it; the product's own
@@ -59,8 +62,16 @@ public partial class StockAdjustDialog : Window
         MoneyInput.GroupAsYouType(QuantityBox);
 
         ProductName.Text = product.Name;
-        CurrentStock.Text = $"Stock actuel : {Money.FormatPlain(product.Quantity)}  •  " +
+        CurrentStock.Text = $"Stock actuel : {Money.FormatPlain(product.Quantity)}{InBulk(product.Quantity)}  •  " +
                              $"seuil d'alerte : {Money.FormatPlain(product.MinimumThreshold)}";
+
+        // Bought by the caisse: the quantity can be typed in caisses, each worth Factor bottles.
+        if (Factor > 1)
+        {
+            UnitPanel.Visibility = Visibility.Visible;
+            BulkRadio.Content = $"En {BulkName.ToLowerInvariant()}s de {Factor}";
+            BaseRadio.Content = $"En {BaseName}s";
+        }
 
         MovementBox.ItemsSource = Movements;
         MovementBox.SelectedIndex = 0;
@@ -70,6 +81,31 @@ public partial class StockAdjustDialog : Window
     }
 
     private readonly bool _askSupplier;
+
+    private readonly bool _offerBulk;
+
+    /// <summary>Bottles per caisse for a product bought by the caisse (vente mixte) in a débit de
+    /// boisson; 1 otherwise.</summary>
+    private int Factor => _offerBulk && _product.VenteMixte ? Math.Max(_product.FacteurConversion ?? 1, 1) : 1;
+
+    private string BulkName => string.IsNullOrWhiteSpace(_product.UniteVente) ? "Caisse" : _product.UniteVente.Trim();
+
+    private string BaseName => string.IsNullOrWhiteSpace(_product.UniteAffichage) ? "unité" : _product.UniteAffichage.Trim();
+
+    /// <summary>Typing caisses: each one counts for <see cref="Factor"/> bottles.</summary>
+    private int Multiplier => Factor > 1 && BulkRadio.IsChecked == true ? Factor : 1;
+
+    /// <summary>" (5 caisses)" / " (5 caisses + 3)" after a bottle count, for a product bought by the caisse.</summary>
+    private string InBulk(int units)
+    {
+        if (Factor <= 1) return "";
+        var whole = Math.Abs(units) / Factor;
+        var rest = Math.Abs(units) % Factor;
+        var name = BulkName.ToLowerInvariant() + (whole > 1 ? "s" : "");
+        return rest == 0 ? $" ({whole} {name})" : $" ({whole} {name} + {rest})";
+    }
+
+    private void Unit_Changed(object sender, RoutedEventArgs e) => UpdatePreview();
 
     private MovementOption Selected => (MovementOption)MovementBox.SelectedItem;
 
@@ -90,6 +126,7 @@ public partial class StockAdjustDialog : Window
         if (!Money.TryParse(QuantityBox.Text, out int quantity)) return null;
 
         var movement = Selected;
+        quantity *= Multiplier;
         if (movement.IsSigned) return quantity != 0 ? quantity : null;
         return quantity > 0 ? movement.Sign * quantity : null;
     }
@@ -115,8 +152,8 @@ public partial class StockAdjustDialog : Window
         var result = _product.Quantity + change;
         var changeSign = change > 0 ? "+" : "";
 
-        PreviewText.Text = $"Stock : {Money.FormatPlain(_product.Quantity)}  →  {Money.FormatPlain(result)}   " +
-                            $"({changeSign}{Money.FormatPlain(change)})";
+        PreviewText.Text = $"Stock : {Money.FormatPlain(_product.Quantity)}  →  {Money.FormatPlain(result)}{InBulk(result)}   " +
+                            $"({changeSign}{Money.FormatPlain(change)}{(Factor > 1 ? " " + BaseName + "s" : "")})";
 
         if (result < 0)
         {

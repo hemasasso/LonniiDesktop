@@ -1,5 +1,6 @@
 using Lonnii.Data;
 using Lonnii.Data.Entities;
+using Lonnii.Shared.Comptabilite;
 using Lonnii.Shared.Contracts;
 using Lonnii.Shared.Security;
 using Microsoft.EntityFrameworkCore;
@@ -53,6 +54,7 @@ public static class ClientsEndpoints
     private static async Task<IResult> ListAsync(GroupScope scope, LonniiDbContext db, CancellationToken ct)
     {
         var groupId = scope.GroupId;
+        await Bilan.ComptesAuxiliaires.EnsureClientsAsync(db, groupId, ct);
 
         var saved = await db.Clients.AsNoTracking()
             .Where(c => c.GroupId == groupId)
@@ -88,6 +90,8 @@ public static class ClientsEndpoints
 
         var savedTotals = saved.ToDictionary(c => c.Id, c => new Totals { Nom = c.Nom, Telephone = c.Telephone, Email = c.Email });
         var unsaved = new Dictionary<string, Totals>();
+        // No name, or a filler ("N/A", "-", "Aucun"…): one line, 41100 Clients divers, as in the grand livre.
+        var divers = new Totals { Nom = ClientsDivers.Nom };
 
         var retours = await db.EmballagesRetours.AsNoTracking()
             .Where(r => r.GroupId == groupId && r.VenteId == null)
@@ -97,12 +101,18 @@ public static class ClientsEndpoints
         {
             var client = (PhoneKey(r.ClientTelephone) is { } phone ? byPhone.GetValueOrDefault(phone) : null)
                          ?? (EmailKey(r.ClientEmail) is { } email ? byEmail.GetValueOrDefault(email) : null)
-                         ?? (string.IsNullOrWhiteSpace(r.ClientNom) ? null
-                             : byName.GetValueOrDefault(NameKey(r.ClientNom)) is { Count: 1 } group ? group[0] : null);
+                         ?? (ClientsDivers.IsDivers(r.ClientNom) ? null
+                             : byName.GetValueOrDefault(NameKey(r.ClientNom!)) is { Count: 1 } group ? group[0] : null);
             if (client is not null)
             {
                 savedTotals[client.Id].Emballages -= r.Quantite;
                 savedTotals[client.Id].Consigne -= r.Montant ?? 0;
+                continue;
+            }
+            if (ClientsDivers.IsDivers(r.ClientNom))
+            {
+                divers.Emballages -= r.Quantite;
+                divers.Consigne -= r.Montant ?? 0;
                 continue;
             }
             if (string.IsNullOrWhiteSpace(r.ClientNom)) continue;
@@ -118,18 +128,21 @@ public static class ClientsEndpoints
         {
             var client = (PhoneKey(v.ClientTelephone) is { } phone ? byPhone.GetValueOrDefault(phone) : null)
                          ?? (EmailKey(v.ClientEmail) is { } email ? byEmail.GetValueOrDefault(email) : null)
-                         ?? (string.IsNullOrWhiteSpace(v.ClientNom) ? null
-                             : byName.GetValueOrDefault(NameKey(v.ClientNom)) is { Count: 1 } group ? group[0] : null);
+                         ?? (ClientsDivers.IsDivers(v.ClientNom) ? null
+                             : byName.GetValueOrDefault(NameKey(v.ClientNom!)) is { Count: 1 } group ? group[0] : null);
 
             Totals totals;
             if (client is not null)
             {
                 totals = savedTotals[client.Id];
             }
+            else if (ClientsDivers.IsDivers(v.ClientNom))
+            {
+                // Nobody in particular: a phone or email alone is not enough to say who bought.
+                totals = divers;
+            }
             else
             {
-                // A sale with only a phone or only an email, and no name, is not enough to say who bought.
-                if (string.IsNullOrWhiteSpace(v.ClientNom)) continue;
 
                 // Same name, different phone/email = a different person - each gets their own bucket.
                 var key = PhoneKey(v.ClientTelephone) is { } p ? $"p:{p}"
@@ -149,7 +162,7 @@ public static class ClientsEndpoints
             if (totals.Dernier is null || v.DateVente > totals.Dernier)
             {
                 totals.Dernier = v.DateVente;
-                if (client is null)
+                if (client is null && !ReferenceEquals(totals, divers))
                 {
                     if (!string.IsNullOrWhiteSpace(v.ClientTelephone)) totals.Telephone = v.ClientTelephone.Trim();
                     if (!string.IsNullOrWhiteSpace(v.ClientEmail)) totals.Email = v.ClientEmail.Trim();
@@ -162,6 +175,10 @@ public static class ClientsEndpoints
             .Concat(unsaved.Values.Where(t => t.Achats > 0).Select(t => new ClientDto(
                 null, t.Nom, t.Telephone, t.Email, null, null, null, true,
                 t.Achats, t.Total, t.Reste, t.Impayees, t.Dernier, t.Emballages, Math.Max(t.Consigne, 0))))
+            .Concat(divers.Achats > 0 || divers.Emballages != 0
+                ? [new ClientDto(null, divers.Nom, null, null, null, null, null, true, divers.Achats, divers.Total, divers.Reste,
+                    divers.Impayees, divers.Dernier, divers.Emballages, Math.Max(divers.Consigne, 0), ClientsDivers.Numero)]
+                : [])
             .OrderByDescending(c => c.TotalAchats)
             .ThenBy(c => c.Nom, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
@@ -249,6 +266,7 @@ public static class ClientsEndpoints
         Apply(client, request);
         db.Clients.Add(client);
         await db.SaveChangesAsync(ct);
+        await Bilan.ComptesAuxiliaires.EnsureClientsAsync(db, scope.GroupId, ct);
 
         return Results.Created($"/api/ventes/clients/{client.Id}", ToDto(client, new Totals()));
     }
@@ -289,7 +307,7 @@ public static class ClientsEndpoints
 
     private static ClientDto ToDto(Client c, Totals t) => new(
         c.Id, c.Nom, c.Telephone, c.Email, c.Adresse, c.Ville, c.Notes, c.IsActive,
-        t.Achats, t.Total, t.Reste, t.Impayees, t.Dernier, t.Emballages, Math.Max(t.Consigne, 0));
+        t.Achats, t.Total, t.Reste, t.Impayees, t.Dernier, t.Emballages, Math.Max(t.Consigne, 0), c.CompteNumero);
 
     /// <summary>"  Jean   DUPONT " and "jean dupont" are the same customer typed twice.</summary>
     public static string NameKey(string name) =>
@@ -326,4 +344,33 @@ public static class ClientsEndpoints
     }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>
+    /// Who a sale belongs to, by the Clients tab's own rule: phone first, then email, then the
+    /// name when only one saved client carries it. Null = not a saved client.
+    /// </summary>
+    internal static Func<string?, string?, string?, Client?> Matcher(IEnumerable<Client> saved)
+    {
+        var byPhone = new Dictionary<string, Client>();
+        var byEmail = new Dictionary<string, Client>();
+        var byName = new Dictionary<string, List<Client>>();
+        foreach (var client in saved)
+        {
+            if (PhoneKey(client.Telephone) is { } phone) byPhone.TryAdd(phone, client);
+            if (EmailKey(client.Email) is { } email) byEmail.TryAdd(email, client);
+            var nameKey = NameKey(client.Nom);
+            if (!byName.TryGetValue(nameKey, out var group)) byName[nameKey] = group = [];
+            group.Add(client);
+        }
+        return (nom, telephone, email) =>
+            (PhoneKey(telephone) is { } p ? byPhone.GetValueOrDefault(p) : null)
+            ?? (EmailKey(email) is { } e ? byEmail.GetValueOrDefault(e) : null)
+            ?? (ClientsDivers.IsDivers(nom) ? null
+                : byName.GetValueOrDefault(NameKey(nom!)) is { Count: 1 } g ? g[0] : null);
+    }
+
+    /// <summary>The bucket of a customer who is not a saved client - same name with another phone
+    /// or email is another person, as in the list.</summary>
+    internal static string UnsavedKey(string nom, string? telephone, string? email) =>
+        PhoneKey(telephone) is { } p ? $"p:{p}" : EmailKey(email) is { } e ? $"e:{e}" : $"n:{NameKey(nom)}";
 }

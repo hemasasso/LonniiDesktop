@@ -97,6 +97,25 @@ public class ActivationTests : IAsyncLifetime
         Assert.False(body.SubscriptionRequired);
     }
 
+    /// <summary>A shop already in use, reinstalled on another computer, keeps its activity there -
+    /// it is not asked again, and a services shop does not fall back to Ventes régulières.</summary>
+    [Fact]
+    public async Task An_existing_shop_reinstalled_elsewhere_keeps_its_activity()
+    {
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
+            var groupe = db.Groupes.Single(g => g.Id == GroupId);
+            groupe.DesktopActivityType = ActivityTypes.Services;
+            groupe.DesktopServicesStock = true;
+            await db.SaveChangesAsync();
+        }
+
+        var body = (await (await ActivateAsync(Request("machine-1"))).Content.ReadFromJsonAsync<ActivationResponse>())!;
+        Assert.Equal(ActivityTypes.Services, body.ActivityType);
+        Assert.True(body.ServicesStock);
+    }
+
     /// <summary>
     /// The core of the scheme: a credentials file someone generated themselves carries a
     /// workspace id we never registered, so there is nothing to activate against.

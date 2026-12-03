@@ -70,6 +70,8 @@ public partial class MainWindow : Window
 
         _updateTimer.Tick += async (_, _) => await CheckForUpdateAsync();
         _updateTimer.Start();
+        _nightUpdateTimer.Tick += async (_, _) => await TryNightUpdateAsync();
+        _nightUpdateTimer.Start();
         Loaded += async (_, _) => await CheckForUpdateAsync();
         _session.Changed += async (_, _) => await CheckForUpdateAsync();
 
@@ -77,6 +79,10 @@ public partial class MainWindow : Window
         _notificationTimer.Start();
         Loaded += async (_, _) => await RefreshNotificationsAsync();
         _session.Changed += async (_, _) => await RefreshNotificationsAsync();
+        // Remote assistance: the banner follows RustDesk, also when it was opened from the sign-in window
+        // or before Lonnii was restarted during a session (support often restarts the app).
+        _assistanceTimer.Tick += (_, _) => RefreshAssistanceBanner();
+        Loaded += (_, _) => RefreshAssistanceBanner();
         // Phones at the shop printing on this computer's printer.
         var phonePrint = new Features.Print.PhonePrintService(_session);
         phonePrint.Start();
@@ -94,7 +100,93 @@ public partial class MainWindow : Window
             _licenceTimer.Stop();
             _updateTimer.Stop();
             _notificationTimer.Stop();
+            _assistanceTimer.Stop();
+            _nightUpdateTimer.Stop();
         };
+    }
+
+    // --- Remote assistance ---
+
+    /// <summary>Checks every few seconds while a session may be open; idle otherwise.</summary>
+    private readonly System.Windows.Threading.DispatcherTimer _assistanceTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+
+    /// <summary>When assistance was last opened from here: RustDesk takes a few seconds to appear, so
+    /// the check keeps running that long even before it is seen.</summary>
+    private DateTime _assistanceOpenedAt = DateTime.MinValue;
+
+    private void RefreshAssistanceBanner()
+    {
+        var running = RemoteAssistance.IsRunning();
+        AssistanceBanner.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        if (running || DateTime.UtcNow - _assistanceOpenedAt < TimeSpan.FromSeconds(20)) _assistanceTimer.Start();
+        else _assistanceTimer.Stop();
+        _ = ReportAssistanceAsync(running);
+    }
+
+    // What the Lonnii team sees in the dashboard: one session per opening of RustDesk, with its ID once
+    // read, kept alive every minute, closed when RustDesk goes. Only at the shop: from afar, the person
+    // reads their ID out instead.
+    private string? _assistanceSession;
+    private string? _assistanceRustDeskId;
+    private DateTime _assistanceReportedAt = DateTime.MinValue;
+    private DateTime _assistanceIdTriedAt = DateTime.MinValue;
+    private bool _assistanceReporting;
+
+    private async Task ReportAssistanceAsync(bool running)
+    {
+        if (_session.IsRemote || _assistanceReporting) return;
+        _assistanceReporting = true;
+        try
+        {
+            if (running)
+            {
+                var isNew = _assistanceSession is null;
+                _assistanceSession ??= Guid.NewGuid().ToString("N");
+
+                var idFound = false;
+                if (_assistanceRustDeskId is null && DateTime.UtcNow - _assistanceIdTriedAt > TimeSpan.FromSeconds(20))
+                {
+                    _assistanceIdTriedAt = DateTime.UtcNow;
+                    _assistanceRustDeskId = await RemoteAssistance.ReadIdAsync();
+                    idFound = _assistanceRustDeskId is not null;
+                }
+
+                if (isNew || idFound || DateTime.UtcNow - _assistanceReportedAt > TimeSpan.FromSeconds(60))
+                {
+                    await _session.Api.ReportAssistanceAsync(_assistanceSession, _assistanceRustDeskId, open: true);
+                    _assistanceReportedAt = DateTime.UtcNow;
+                }
+            }
+            else if (_assistanceSession is { } ended)
+            {
+                _assistanceSession = null;
+                _assistanceRustDeskId = null;
+                _assistanceIdTriedAt = DateTime.MinValue;
+                await _session.Api.ReportAssistanceAsync(ended, null, open: false);
+            }
+        }
+        catch (Exception e) when (e is ApiException or System.Net.Http.HttpRequestException or TaskCanceledException)
+        {
+            // Only the dashboard misses it; the assistance itself works without our server.
+        }
+        finally
+        {
+            _assistanceReporting = false;
+        }
+    }
+
+    private void Assistance_Click(object sender, RoutedEventArgs e)
+    {
+        if (!RemoteAssistance.StartWithConsent(this)) return;
+        _assistanceOpenedAt = DateTime.UtcNow;
+        RefreshAssistanceBanner();
+    }
+
+    private void StopAssistance_Click(object sender, RoutedEventArgs e)
+    {
+        RemoteAssistance.Stop();
+        RefreshAssistanceBanner();
+        StatusText.Text = "Assistance à distance arrêtée.";
     }
 
     // --- Updates ---
@@ -105,13 +197,14 @@ public partial class MainWindow : Window
     private Lonnii.Shared.Security.UpdateManifest? _update;
 
     /// <summary>
-    /// Shows the banner when the shop's main computer holds a newer version. Admins only: the
-    /// install closes the app (and, on the main computer, briefly the tills' server), so it is
-    /// theirs to time. Quiet on any failure - an update can always wait for the next check.
+    /// Shows the banner when the shop's main computer holds a newer version - to everyone signed in
+    /// (user, 2026-11-30: an admin is not always there to see it). The confirmation says the app
+    /// closes and, on the main computer, the tills are cut off a few minutes. Not from afar. Quiet
+    /// on any failure - an update can always wait for the next check.
     /// </summary>
     private async Task CheckForUpdateAsync()
     {
-        if (_session.IsRemote || !(_session.IsAdmin || _session.IsAdminGeneral))
+        if (_session.IsRemote)
         {
             UpdateBanner.Visibility = Visibility.Collapsed;
             return;
@@ -168,23 +261,84 @@ public partial class MainWindow : Window
         var error = await AppUpdater.InstallAsync(_session.Api, update);
         if (error is null)
         {
-            // Said before closing, so a window vanishing is not taken for a crash.
-            UpdateInstallButton.Visibility = Visibility.Collapsed;
-            UpdateBannerText.FontWeight = FontWeights.SemiBold;
-            UpdateBannerText.Text = $"Installation de la version {update.Version} en cours… "
-                + "Lonnii va se fermer, puis se rouvrir automatiquement dans quelques minutes.";
-            Mouse.OverrideCursor = Cursors.Wait;
-            await Task.Delay(TimeSpan.FromSeconds(4));
-
-            Mouse.OverrideCursor = null;
-            EndPresence();
-            Application.Current.Shutdown();
+            await CloseForInstallAsync(update);
             return;
         }
 
         UpdateInstallButton.IsEnabled = true;
         await CheckForUpdateAsync();
         MessageBox.Show(this, error, "Mise à jour de Lonnii", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    /// <summary>The installer is running: say so (a window vanishing is not taken for a crash), then close.
+    /// Lonnii reopens by itself once it is done.</summary>
+    private async Task CloseForInstallAsync(Lonnii.Shared.Security.UpdateManifest update)
+    {
+        UpdateInstallButton.Visibility = Visibility.Collapsed;
+        UpdateBannerText.FontWeight = FontWeights.SemiBold;
+        UpdateBannerText.Text = $"Installation de la version {update.Version} en cours… "
+            + "Lonnii va se fermer, puis se rouvrir automatiquement dans quelques minutes.";
+        UpdateBanner.Visibility = Visibility.Visible;
+        Mouse.OverrideCursor = Cursors.Wait;
+        await Task.Delay(TimeSpan.FromSeconds(4));
+
+        Mouse.OverrideCursor = null;
+        EndPresence();
+        Application.Current.Shutdown();
+    }
+
+    // --- Night install ---
+
+    /// <summary>Looks every ten minutes whether a waiting update may install itself (see NightUpdate).</summary>
+    private readonly System.Windows.Threading.DispatcherTimer _nightUpdateTimer = new() { Interval = TimeSpan.FromMinutes(10) };
+
+    private DateTime? _lastNightAttempt;
+
+    /// <summary>
+    /// Installs the waiting update by itself at night, when nobody has used this computer for half an
+    /// hour and no sale is in the cart - only through the ways that need no Windows prompt. On the main
+    /// computer the tills lose the server for a few minutes, at an hour nobody sells.
+    /// </summary>
+    private async Task TryNightUpdateAsync()
+    {
+        if (_update is not { } update || !UpdateInstallButton.IsEnabled) return;
+
+        var saleInProgress = _openModules.Values.OfType<Features.Ventes.VentesView>().Any(v => v.SaleInProgress);
+        if (!Lonnii.Shared.Security.NightUpdate.ShouldInstall(DateTime.Now, IdleTime(), saleInProgress,
+                _session.IsRemote, _lastNightAttempt))
+            return;
+
+        _lastNightAttempt = DateTime.Now;
+        UpdateInstallButton.IsEnabled = false;
+        UpdateBannerText.Text = "Installation automatique de la nuit…";
+
+        if (await AppUpdater.InstallAsync(_session.Api, update, unattended: true) is null)
+        {
+            await CloseForInstallAsync(update);
+            return;
+        }
+
+        // Not possible here (no till task, say): the banner stays for someone to click in the morning.
+        UpdateInstallButton.IsEnabled = true;
+        await CheckForUpdateAsync();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInputInfo
+    {
+        public uint Size;
+        public uint Time;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LastInputInfo info);
+
+    /// <summary>Time since the last keyboard or mouse input in this Windows session.</summary>
+    private static TimeSpan IdleTime()
+    {
+        var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+        if (!GetLastInputInfo(ref info)) return TimeSpan.Zero; // unknown: count as in use
+        return TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - info.Time));
     }
 
     // --- Licence (offline deadline) ---
@@ -696,7 +850,7 @@ public partial class MainWindow : Window
     /// <summary>
     /// Asks the API for the current alerts and updates the badge. The server works out stock,
     /// backup, announcements and open tills and decides who sees which; "update available"
-    /// is added here from <see cref="_update"/>, which only admins ever have. Quiet on failure:
+    /// is added here from <see cref="_update"/>. Quiet on failure:
     /// the previous list stays until the next try.
     /// </summary>
     private async Task RefreshNotificationsAsync()
@@ -1007,6 +1161,22 @@ public partial class MainWindow : Window
             MessageBoxButton.YesNo, MessageBoxImage.Question);
 
         if (confirm != MessageBoxResult.Yes) return;
+
+        ReturnToSignIn();
+    }
+
+    /// <summary>
+    /// Signs out and goes back to the sign-in screen - from the menu, or when the session expired.
+    /// Dialogs still open over the shell are closed first, so nothing is left on a dead session.
+    /// </summary>
+    public void ReturnToSignIn()
+    {
+        foreach (var window in Application.Current.Windows.OfType<Window>().ToList())
+        {
+            if (window == this) continue;
+            try { window.Close(); }
+            catch (InvalidOperationException) { /* already closing */ }
+        }
 
         EndPresence();
         CustomerDisplayService.Instance.Stop();

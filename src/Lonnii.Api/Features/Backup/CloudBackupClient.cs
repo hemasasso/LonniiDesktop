@@ -139,11 +139,14 @@ public sealed class CloudBackupClient(IHttpClientFactory factory)
         return begun;
     }
 
-    /// <summary>Sends the shop's name and colour (null colour is sent as "", meaning "the default").</summary>
-    public async Task PutNameAsync(string nom, string? color, CancellationToken ct)
+    /// <summary>Sends the shop's name, colour (null is sent as "", meaning "the default") and activity
+    /// type (null = not chosen yet, left as it is on the server).</summary>
+    public async Task PutNameAsync(Lonnii.Data.Entities.Groupe groupe, CancellationToken ct)
     {
         using var _ = await SendAsync(
-            Request(HttpMethod.Put, "name", JsonContent.Create(new BackupNameRequest(nom, color ?? string.Empty))), ct);
+            Request(HttpMethod.Put, "name", JsonContent.Create(new BackupNameRequest(
+                groupe.Nom, groupe.Color ?? string.Empty, groupe.DesktopActivityType,
+                groupe.DesktopActivityType is null ? null : groupe.DesktopServicesStock))), ct);
     }
 
     public async Task MarkDeletedAsync(CancellationToken ct)

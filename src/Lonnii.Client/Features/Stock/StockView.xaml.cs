@@ -159,14 +159,24 @@ public partial class StockView : UserControl
     private readonly DispatcherTimer _searchDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
 
     /// <summary>A product paired with its downloaded thumbnail, for the icon view's cards.</summary>
-    private sealed record IconRow(ProductDto Product, BitmapImage? Thumbnail)
+    private sealed record IconRow(ProductDto Product, BitmapImage? Thumbnail, string? CategoryIcon = null)
     {
         public bool HasNoThumbnail => Thumbnail is null;
         public bool IsMatierePremiere => Product.TypeProduit == ProductTypes.MatierePremiere;
 
         /// <summary>Same rule as Ventes: an uncounted stock (vente libre, illimité) is never out.</summary>
         public bool IsOutOfStock => !Product.VenteLibre && !Product.StockIllimite && Product.Quantity <= 0;
+
+        /// <summary>A prestation of a services shop has no quantity to show.</summary>
+        public bool ShowsQuantity => !(ServicesShop && Product.VenteLibre);
+
+        /// <summary>Without a photo: the category's icon, else 🤝 for a prestation, else a box (CategoryIcons.ForItem).</summary>
+        public string PlaceholderIcon =>
+            Lonnii.Shared.Navigation.CategoryIcons.ForItem(CategoryIcon, prestation: !ShowsQuantity, "📦");
     }
+
+    /// <summary>Set by the view for a services shop: its prestations (vente libre) show no quantity.</summary>
+    private static bool ServicesShop;
 
     /// <summary>Same pairing for the list view's DataGrid - binding the photo column straight
     /// to <see cref="Thumbnail"/> avoids a converter that would need the instance-level
@@ -259,6 +269,38 @@ public partial class StockView : UserControl
         // top-level button now, not a "⋯ Plus" menu entry a disabled state would just grey out.
         SuppliersButton.Visibility = _session.Can(Priv.Gestion.ManageSuppliers) ? Visibility.Visible : Visibility.Collapsed;
         ExportButton.IsEnabled = _session.Can(Priv.Gestion.ExportStockData);
+
+        // A services shop without stock keeps its prestations here: same screen, its own words,
+        // and no supplier or packaging tools (it buys nothing to resell).
+        ServicesShop = _session.Groupe?.ActivityType == ActivityTypes.Services;
+        if (Prestations)
+        {
+            PageTitleText.Text = "Prestations";
+            AddButton.Content = "＋ Ajouter Prestation";
+            SuppliersButton.Visibility = Visibility.Collapsed;
+            // Nothing is counted: no stock tab/analysis, low-stock filter, adjustment or stock history.
+            StockTabButton.Visibility = Visibility.Collapsed;
+            AnalyseTabButton.Visibility = Visibility.Collapsed;
+            LowStockCheck.Visibility = Visibility.Collapsed;
+            LowStockCheck.IsChecked = false;
+            AdjustMenuItem.Visibility = Visibility.Collapsed;
+            HistoryMenuItem.Visibility = Visibility.Collapsed;
+            SearchPlaceholder.Text = "🔍 Rechercher une prestation…";
+            foreach (var column in ProductGrid.Columns)
+            {
+                var header = column.Header as string;
+                if (header is "SKU" or "Type" or "Quantité" or "Seuil" or "Prix d'achat")
+                    column.Visibility = Visibility.Collapsed;
+                else if (header == "Prix de vente")
+                    column.Header = "Prix";
+            }
+        }
+        else if (ServicesShop)
+        {
+            // Services that also keep a stock: prestations and products side by side.
+            PageTitleText.Text = "Prestations et stock";
+            AddButton.Content = "＋ Ajouter";
+        }
 
         // An admin-only privilege never resolves true for a member, so say why it is greyed out.
         if (!DeleteMenuItem.IsEnabled)
@@ -360,8 +402,17 @@ public partial class StockView : UserControl
         await ApplyPageAsync();
     }
 
+    /// <summary>A services shop without stock: this screen lists its prestations, nothing is counted.</summary>
+    private bool Prestations => _session.Groupe?.HidesStock == true;
+
     private void UpdateSummary()
     {
+        if (Prestations)
+        {
+            SummaryText.Text = $"{_products.Count} prestation(s)";
+            return;
+        }
+
         var lowStock = _products.Count(p => p.IsLowStock);
         var stockValue = _products.Sum(p => p.Price * p.Quantity);
 
@@ -382,7 +433,16 @@ public partial class StockView : UserControl
                          || LowStockCheck.IsChecked == true
                          || !string.IsNullOrEmpty((CategoryFilter.SelectedItem as CategoryDto)?.Id);
 
-        if (isFiltered)
+        if (Prestations)
+        {
+            EmptyTitle.Text = isFiltered ? "Aucun résultat" : "Aucune prestation";
+            EmptyHint.Text = isFiltered
+                ? "Aucune prestation ne correspond à votre recherche."
+                : AddButton.IsEnabled
+                    ? "Ajoutez vos prestations et leurs prix pour les vendre dans Ventes."
+                    : "Un administrateur doit d'abord ajouter les prestations.";
+        }
+        else if (isFiltered)
         {
             EmptyTitle.Text = "Aucun résultat";
             EmptyHint.Text = "Aucun produit ne correspond à votre recherche. Modifiez les filtres pour élargir la liste.";
@@ -603,7 +663,8 @@ public partial class StockView : UserControl
     private void ApplyEmballagesSetting(ReceiptSettingsDto? settings)
     {
         // Needs both: the shop tracks emballages, and this member may see them.
-        _emballagesEnabled = settings?.EmballagesSuivi == true && _session.Can(Priv.Gestion.ViewEmballages);
+        _emballagesEnabled = settings?.EmballagesSuivi == true && _session.Can(Priv.Gestion.ViewEmballages)
+                             && _session.Groupe?.HidesStock != true;
         EmballagesTabButton.Visibility = _emballagesEnabled ? Visibility.Visible : Visibility.Collapsed;
         if (!_emballagesEnabled && _emballagesTab) SetActiveTab(analyse: false);
     }
@@ -1110,7 +1171,8 @@ public partial class StockView : UserControl
     {
         await PreloadThumbnailsAsync(_pageItems);
         IconGrid.ItemsSource = _pageItems
-            .Select(p => new IconRow(p, p.ImageUrl is { } url ? _thumbnailCache.GetValueOrDefault(url) : null))
+            .Select(p => new IconRow(p, p.ImageUrl is { } url ? _thumbnailCache.GetValueOrDefault(url) : null,
+                _categories.FirstOrDefault(c => c.Id == p.CategoryId)?.Icon))
             .ToList();
     }
 
@@ -1251,7 +1313,8 @@ public partial class StockView : UserControl
             try { suppliers = await _session.Api.GetSuppliersAsync(); }
             catch (ApiException) { /* optional: the stock entry still works without it */ }
         }
-        var dialog = new StockAdjustDialog(product, suppliers) { Owner = Window.GetWindow(this) };
+        var dialog = new StockAdjustDialog(product, suppliers,
+            offerBulk: _session.Groupe?.ActivityType == ActivityTypes.DebitBoisson) { Owner = Window.GetWindow(this) };
         if (dialog.ShowDialog() != true) return;
 
         try

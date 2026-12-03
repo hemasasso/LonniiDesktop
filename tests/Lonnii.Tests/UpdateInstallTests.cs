@@ -172,8 +172,9 @@ public class UpdateInstallTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_member_cannot_install()
+    public async Task A_member_at_the_main_computer_can_install_too()
     {
+        // User, 2026-11-30: the admin is not always at the shop to see the new version.
         var (owner, groupId) = await OwnerAsync();
         await Send(HttpMethod.Post, "/api/groupe/members", owner,
             new AddMemberRequest("caisse@lonnii.test", "MotDePasse123", "caisse"));
@@ -182,8 +183,26 @@ public class UpdateInstallTests : IAsyncLifetime
 
         var response = await Send(HttpMethod.Post, "/api/updates/install", member, new { });
 
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Null(_launcher.Launched);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.NotNull(_launcher.Launched);
+    }
+
+    [Fact]
+    public void The_update_task_runs_on_battery_and_quotes_its_paths()
+    {
+        // 2026-11-30: schtasks' defaults ("do not start on battery") made the app close and reopen
+        // on the old version on unplugged laptops.
+        var xml = System.Xml.Linq.XDocument.Parse(Lonnii.Api.Features.Updates.ScheduledTaskLauncher.TaskXml(
+            @"C:\Program Files\Lonnii & Co\update-run\LonniiBusiness-Setup-9.9.9.exe",
+            @"/VERYSILENT /LOG=""C:\ProgramData\Lonnii\updates\install.log"""));
+        System.Xml.Linq.XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+        var settings = xml.Root!.Element(ns + "Settings")!;
+        Assert.Equal("false", settings.Element(ns + "DisallowStartIfOnBatteries")!.Value);
+        Assert.Equal("false", settings.Element(ns + "StopIfGoingOnBatteries")!.Value);
+        Assert.Equal("S-1-5-18", xml.Descendants(ns + "UserId").Single().Value);
+        Assert.Equal(@"C:\Program Files\Lonnii & Co\update-run\LonniiBusiness-Setup-9.9.9.exe",
+            xml.Descendants(ns + "Command").Single().Value);
+        Assert.Contains("install.log", xml.Descendants(ns + "Arguments").Single().Value);
     }
 
     [Fact]

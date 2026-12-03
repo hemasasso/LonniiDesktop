@@ -28,6 +28,10 @@ public sealed class RemoteRequestReplayer(
 {
     public const string HttpClientName = "remote-replay";
 
+    /// <summary>Marks a replayed request, so the host does not count its sender as working at the shop
+    /// (see GroupScopeFilter's presence note). Only a dashboard hint: nothing is decided on it.</summary>
+    public const string ReplayHeader = "x-lonnii-replay";
+
     public async Task<RemoteCommandResult> RunAsync(string groupId, RemoteCommandDto command, CancellationToken ct)
     {
         if (command.Method is null || command.Path is null
@@ -53,6 +57,7 @@ public sealed class RemoteRequestReplayer(
 
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.Issue(user).Token);
             request.Headers.Add(GroupSessionService.HeaderName, session.SessionToken);
+            request.Headers.Add(ReplayHeader, "1");
 
             using var response = await factory.CreateClient(HttpClientName).SendAsync(request, ct);
             if (response.IsSuccessStatusCode) return new RemoteCommandResult(RemoteCommandStatuses.Applied);

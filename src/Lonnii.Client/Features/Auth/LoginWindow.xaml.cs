@@ -50,7 +50,7 @@ public partial class LoginWindow : Window
         _serverFound = false;
         _blocked = false;
         UpdateSignIn();
-        SetDiscovery("Recherche du serveur… Veuillez patienter jusqu'à la connexion au serveur.", "TextSecondary", "Success", blink: true);
+        SetDiscovery("Recherche du serveur… Veuillez patienter jusqu'à la connexion au serveur.", "TextSecondary", "Warning", blink: true);
 
         var deadline = DateTime.UtcNow.AddSeconds(SearchSeconds);
         var attempt = 0;
@@ -72,6 +72,10 @@ public partial class LoginWindow : Window
                 ShowFound();
                 return;
             }
+
+            // The Visual Studio test profile waits for its own API (it starts at the same time):
+            // searching would find the installed shop's server and test against the wrong one.
+            if (ClientPaths.ForcedHost is not null) { await Task.Delay(1000); continue; }
 
             var hosts = await HostDiscovery.FindAsync(TimeSpan.FromSeconds(2));
             if (_remote) return;
@@ -295,6 +299,11 @@ public partial class LoginWindow : Window
         await FindHostAsync();
         await CheckSetupStateAsync();
     }
+
+    /// <summary>Remote assistance before signing in: often the very reason someone calls. Lonnii's main
+    /// window shows the "session open" banner once someone signs in; RustDesk's own window shows it until then.</summary>
+    private void Assistance_Click(object sender, RoutedEventArgs e) =>
+        Lonnii.Client.Services.RemoteAssistance.StartWithConsent(this);
 
     /// <summary>The shop owner gets an emailed code; anyone else is told to ask their administrator.</summary>
     private void ForgotPassword_Click(object sender, RoutedEventArgs e)

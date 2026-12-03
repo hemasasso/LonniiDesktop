@@ -126,6 +126,12 @@ public sealed class RemoteCommandApplier(
     public async Task<RemoteCommandResult> ApplyAsync(
         string groupId, RemoteCommandDto command, CancellationToken ct, byte[]? photo = null)
     {
+        // A copy sent by the Lonnii dashboard is made as the shop's owner - the owner this computer
+        // knows, whose id need not match our server's.
+        if (command.Type == RemoteCommandTypes.ProductImport
+            && await db.Groupes.AsNoTracking().Where(g => g.Id == groupId).Select(g => g.IdUserAdmin).FirstOrDefaultAsync(ct) is { Length: > 0 } owner)
+            command = command with { RequestedBy = owner };
+
         var sender = await privileges.ResolveAsync(command.RequestedBy, groupId, ct);
 
         // Any member may send sales and product changes (under their own privileges, checked again
@@ -178,6 +184,22 @@ public sealed class RemoteCommandApplier(
                     if (photoMessage is not null) return new RemoteCommandResult(RemoteCommandStatuses.Applied, photoMessage);
                 }
                 break;
+
+            // A product copied from another shop by the Lonnii dashboard, sent as the shop's owner.
+            case RemoteCommandTypes.ProductImport when command.Product is not null:
+            {
+                var asOwner = new GroupScope { UserId = command.RequestedBy, GroupId = groupId, Privileges = sender };
+                var (imported, importedId, why) = await Stock.StockImport.ImportAsync(
+                    command.Product, command.ImportCategory, command.ImportSupplier, asOwner, db, ct);
+                if (imported == Stock.ImportOutcome.Failed)
+                    return new RemoteCommandResult(RemoteCommandStatuses.Failed, why);
+                if (imported == Stock.ImportOutcome.AlreadyThere)
+                    return new RemoteCommandResult(RemoteCommandStatuses.Applied, "Déjà présent dans la boutique : laissé tel quel.");
+
+                if (await ApplyPhotoAsync(groupId, importedId!, command, photo, ct) is { } photoNote)
+                    return new RemoteCommandResult(RemoteCommandStatuses.Applied, photoNote);
+                return new RemoteCommandResult(RemoteCommandStatuses.Applied);
+            }
 
             case var type when RemoteCommandTypes.IsMember(type):
                 outcome = await MemberCommands.RunAsync(
@@ -302,7 +324,7 @@ public sealed class RemoteCommandService(
     {
         if (DateTime.UtcNow - _groupIdsLoadedAt < TimeSpan.FromMinutes(1)) return _groupIds;
 
-        using var scope = scopes.CreateScope();
+        await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
         _groupIds = await db.CloudBackupStates
             .Where(s => s.DeviceToken != null)
@@ -316,7 +338,7 @@ public sealed class RemoteCommandService(
     {
         foreach (var groupId in await GroupIdsAsync(ct))
         {
-            using var inner = scopes.CreateScope();
+            await using var inner = scopes.CreateAsyncScope();
             await inner.ServiceProvider.GetRequiredService<RemoteCommandApplier>().PollAsync(groupId, ct);
         }
     }

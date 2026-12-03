@@ -388,6 +388,73 @@ public class ComptabiliteTests : IAsyncLifetime
         Assert.Equal(-100_000m, stored.SoldeManuel);
     }
 
+    /// <summary>Double entry (user, 2026-12-01): a compte de contrepartie writes the same amount the other
+    /// way on a second account, so the grand livre balances like a textbook one, both lines sharing an N°.</summary>
+    [Fact]
+    public async Task A_contrepartie_writes_both_sides_and_moves_with_its_ecriture()
+    {
+        var s = await SignUpOwnerAsync();
+        await SendAsync<ComptabiliteParametresDto>(s, HttpMethod.Put, "/api/bilan/parametres", new SaveComptabiliteParametresRequest(false));
+        var supplier = new Supplier { GroupId = s.GroupId, Name = "Brasserie" };
+        await SeedAsync(db => db.Suppliers.Add(supplier));
+        var comptes = await SendAsync<BilanComptesResponse>(s, HttpMethod.Get, "/api/bilan/comptes");
+        var capital = comptes.BilanComptes.Single(c => c.NumeroCompte == "10");
+        var banque = comptes.BilanComptes.Single(c => c.NumeroCompte == "51");
+        var c40 = comptes.BilanComptes.Single(c => c.SousType == SousTypesCompte.Fournisseurs);
+        var day = new DateOnly(2025, 1, 2);
+
+        // Report de soldes: 1 500 in the bank against the capital - one écriture, two accounts.
+        var apport = await SendAsync<BilanEcritureDto>(s, HttpMethod.Post, "/api/bilan/ecritures",
+            new SaveBilanEcritureRequest(banque.Id, day, "Report de soldes", 1_500m, 0m, ContrepartieCompteId: capital.Id));
+        Assert.Equal(("10", 1), (apport.ContrepartieNumero, apport.Numero));
+
+        // Paying the supplier by bank: the supplier goes on 40 even though the écriture is on 51.
+        var reglement = await SendAsync<BilanEcritureDto>(s, HttpMethod.Post, "/api/bilan/ecritures",
+            new SaveBilanEcritureRequest(banque.Id, day, "Règlement au fournisseur", 0m, 150m,
+                TiersType: TiersTypes.Fournisseur, TiersId: supplier.Id, ContrepartieCompteId: c40.Id));
+        Assert.Equal("40101 · Brasserie", reglement.TiersLabel);
+        // Numbered 1, 2… with no gap where the first entry's contrepartie line took an id.
+        Assert.Equal(2, reglement.Numero);
+
+        var bilan = await SendAsync<BilanResponse>(s, HttpMethod.Get, "/api/bilan?annee=2025");
+        Assert.Equal(0m, bilan.Ecart);
+        Assert.Equal(1_350m, bilan.TresorerieActif.Single(c => c.Id == banque.Id).Solde);
+
+        var r = await SendAsync<GrandLivreResponse>(s, HttpMethod.Get, "/api/bilan/grand-livre?du=2025-01-01&au=2025-01-31&tzOffsetMinutes=0");
+        Assert.Equal(r.TotalDebit, r.TotalCredit);
+        Assert.Equal(1, Compte(r, "10").Lignes.Single().Numero);
+        Assert.Equal([1, 2], Compte(r, "51").Lignes.Select(l => l.Numero ?? 0));
+        Assert.Equal(1_500m, Compte(r, "10").Lignes.Single().Credit);
+        var fournisseur = Compte(r, "40").Tiers!.Single();
+        Assert.Equal(("40101", 150m), (fournisseur.Numero, fournisseur.TotalDebit));
+
+        // Listed once, and found from either account.
+        var liste = await SendAsync<List<BilanEcritureDto>>(s, HttpMethod.Get, $"/api/bilan/ecritures?compteId={capital.Id}");
+        Assert.Equal(apport.Id, Assert.Single(liste).Id);
+        Assert.Equal(2, (await SendAsync<List<BilanEcritureDto>>(s, HttpMethod.Get, "/api/bilan/ecritures")).Count);
+
+        // Editing moves both halves; dropping the contrepartie removes the second line.
+        await SendAsync<BilanEcritureDto>(s, HttpMethod.Put, $"/api/bilan/ecritures/{apport.Id}",
+            new SaveBilanEcritureRequest(banque.Id, day, "Report de soldes", 2_000m, 0m, ContrepartieCompteId: capital.Id));
+        bilan = await SendAsync<BilanResponse>(s, HttpMethod.Get, "/api/bilan?annee=2025");
+        Assert.Equal((2_000m, 0m), (bilan.CapitauxPropres.Single(c => c.Id == capital.Id).Solde, bilan.Ecart));
+
+        var seule = await SendAsync<BilanEcritureDto>(s, HttpMethod.Put, $"/api/bilan/ecritures/{apport.Id}",
+            new SaveBilanEcritureRequest(banque.Id, day, "Report de soldes", 2_000m, 0m));
+        Assert.Null(seule.ContrepartieNumero);
+        bilan = await SendAsync<BilanResponse>(s, HttpMethod.Get, "/api/bilan?annee=2025");
+        Assert.Equal(0m, bilan.CapitauxPropres.Single(c => c.Id == capital.Id).Solde);
+
+        // Same account on both sides is refused; deleting removes both lines and their balances.
+        var refused = await SendAsync(s, HttpMethod.Post, "/api/bilan/ecritures",
+            new SaveBilanEcritureRequest(banque.Id, day, "Boucle", 1m, 0m, ContrepartieCompteId: banque.Id));
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(s, HttpMethod.Delete, $"/api/bilan/ecritures/{reglement.Id}")).StatusCode);
+        var stored = (await SendAsync<BilanComptesResponse>(s, HttpMethod.Get, "/api/bilan/comptes")).BilanComptes;
+        Assert.Equal(0m, stored.Single(c => c.Id == c40.Id).SoldeManuel);
+        Assert.Equal(2_000m, stored.Single(c => c.Id == banque.Id).SoldeManuel);
+    }
+
     [Fact]
     public async Task Accounts_protect_defaults_and_their_ecritures()
     {
@@ -494,6 +561,223 @@ public class ComptabiliteTests : IAsyncLifetime
         Assert.Equal(1_500m, bilan.ResultatExercice);
         Assert.Equal(1_500m, bilan.CapitauxPropres.Single(c => c.SousType == SousTypesCompte.Resultat).SoldeAuto);
         Assert.Equal(6_000m, bilan.CreancesClients);
+    }
+
+    /// <summary>Two sales on one day (one partly paid in cash, one paid by mobile money), a charge, a cancelled
+    /// sale that counts nothing, and a sale before the period that only feeds 41's balance brought forward.</summary>
+    private async Task<Session> SeedGrandLivreAsync()
+    {
+        var s = await SignUpOwnerAsync();
+        var g = s.GroupId;
+        var soda = new Product { GroupId = g, Name = "Soda", CostPrice = 500m, Price = 1000m, Quantity = 100 };
+        var day = new DateTime(2025, 3, 10, 12, 0, 0, DateTimeKind.Utc);
+        VenteItem Item(int qty) => new() { ProductId = soda.Id, NomProduit = "Soda", Quantite = qty, PrixUnitaire = 1000m, PrixTotal = qty * 1000m };
+
+        var v1 = new Vente
+        {
+            GroupId = g, NumeroVente = "V-1", DateVente = day, ClientNom = "Awa", StatutPaiement = StatutPaiement.Partiel,
+            MontantTotal = 10_000m, Items = [Item(10)],
+            Paiements = [new PaiementVente { Montant = 4_000m, DatePaiement = day, ModePaiement = ModePaiement.Cash }],
+        };
+        var v2 = new Vente
+        {
+            GroupId = g, NumeroVente = "V-2", DateVente = day.AddHours(1), StatutPaiement = StatutPaiement.Paye,
+            MontantTotal = 3_000m, Items = [Item(3)],
+            Paiements = [new PaiementVente { Montant = 3_000m, DatePaiement = day.AddHours(1), ModePaiement = ModePaiement.MobileMoney }],
+        };
+        var annulee = new Vente
+        {
+            GroupId = g, NumeroVente = "V-3", DateVente = day, StatutPaiement = StatutPaiement.Annule, MontantTotal = 50_000m, Items = [Item(50)],
+        };
+        var avant = new Vente
+        {
+            GroupId = g, NumeroVente = "V-0", DateVente = new DateTime(2025, 2, 1, 12, 0, 0, DateTimeKind.Utc),
+            StatutPaiement = StatutPaiement.EnAttente, MontantTotal = 2_000m, Items = [Item(2)],
+        };
+
+        await SeedAsync(db =>
+        {
+            db.Products.Add(soda);
+            db.Ventes.AddRange(v1, v2, annulee, avant);
+            db.Charges.Add(new Charge { GroupId = g, Description = "Loyer mars", Montant = 1_000m, Categorie = "Loyer", Date = new DateTime(2025, 3, 10) });
+        });
+        return s;
+    }
+
+    private static GrandLivreCompteDto Compte(GrandLivreResponse r, string numero) => r.Comptes.Single(c => c.Numero == numero);
+
+    /// <summary>Stock in the grand livre (user, 2026-12-01): an entry debits 31 and credits the product's
+    /// supplier on 40; each sale's cost debits 60 and credits 31 - so with the automatic feed the whole
+    /// grand livre balances.</summary>
+    [Fact]
+    public async Task Stock_entries_go_to_stock_against_the_supplier_and_the_cost_of_sales_comes_out_of_it()
+    {
+        var s = await SeedGrandLivreAsync();
+        var brasserie = new Supplier { GroupId = s.GroupId, Name = "Brasserie" };
+        await SeedAsync(db =>
+        {
+            db.Suppliers.Add(brasserie);
+            var soda = db.Products.Single(p => p.GroupId == s.GroupId && p.Name == "Soda");
+            soda.SupplierId = brasserie.Id;
+            db.StockHistories.Add(new StockHistory
+            {
+                GroupId = s.GroupId, ProductId = soda.Id, MovementType = StockMovementTypes.Ajout,
+                PreviousQuantity = 100, QuantityChanged = 20, NewQuantity = 120, UnitCost = 500m, TotalCost = 10_000m,
+                CreatedAt = new DateTime(2025, 3, 5, 9, 0, 0, DateTimeKind.Utc),
+            });
+            // Taken out of stock, not bought: no supplier debt.
+            db.StockHistories.Add(new StockHistory
+            {
+                GroupId = s.GroupId, ProductId = soda.Id, MovementType = StockMovementTypes.Damaged,
+                PreviousQuantity = 120, QuantityChanged = -1, NewQuantity = 119, UnitCost = 500m, TotalCost = 500m,
+                CreatedAt = new DateTime(2025, 3, 6, 9, 0, 0, DateTimeKind.Utc),
+            });
+        });
+
+        var r = await SendAsync<GrandLivreResponse>(s, HttpMethod.Get,
+            "/api/bilan/grand-livre?du=2025-03-01&au=2025-03-31&tzOffsetMinutes=0");
+
+        var stock = Compte(r, "37"); // Stocks de marchandises (31 is raw materials in this chart)
+        Assert.Equal(-1_000m, stock.SoldeOuverture); // February's sale (2 × 500) came out before
+        Assert.Equal((10_000m, 6_500m), (stock.TotalDebit, stock.TotalCredit)); // entry; March's 13 sold × 500
+        Assert.Equal(6_500m, Compte(r, "60").TotalDebit);
+
+        var fournisseur = Assert.Single(Compte(r, "40").Tiers!);
+        Assert.Equal(("Brasserie", 10_000m), (fournisseur.Nom, fournisseur.TotalCredit));
+        Assert.StartsWith("Entrée en stock - Soda (20)", fournisseur.Lignes.Single().Libelle);
+
+        // Every movement now has both sides.
+        Assert.Equal(r.TotalDebit, r.TotalCredit);
+    }
+
+    [Fact]
+    public async Task Grand_livre_by_day_posts_sales_to_41_and_70_payments_to_53_or_51_and_charges_to_their_account()
+    {
+        var s = await SeedGrandLivreAsync();
+
+        var r = await SendAsync<GrandLivreResponse>(s, HttpMethod.Get,
+            "/api/bilan/grand-livre?du=2025-03-01&au=2025-03-31&tzOffsetMinutes=0");
+        Assert.False(r.ParVente);
+
+        // 41 Clients: 2 000 owed from before, the day's sales in one line, then each mode's payments.
+        var clients = Compte(r, "41");
+        Assert.Equal(2_000m, clients.SoldeOuverture);
+        var ventesDuJour = clients.Lignes[0];
+        Assert.Equal((13_000m, 0m, "V-1 à V-2"), (ventesDuJour.Debit, ventesDuJour.Credit, ventesDuJour.Piece));
+        Assert.Equal(7_000m, clients.TotalCredit);
+        Assert.Equal(8_000m, clients.SoldeCloture); // 2 000 + 13 000 − 7 000: what the Bilan calls créances
+
+        Assert.Equal(13_000m, Compte(r, "70").TotalCredit);
+        Assert.Equal(-2_000m, Compte(r, "70").SoldeOuverture); // the February sale, brought forward from 1 January (crédit)
+        Assert.Equal(6_500m, Compte(r, "60").TotalDebit);  // 13 × 500, the cancelled sale costs nothing
+        Assert.Equal(4_000m, Compte(r, "53").TotalDebit);
+        Assert.Equal(1_000m, Compte(r, "53").TotalCredit); // the rent, paid from the caisse
+        Assert.Equal(3_000m, Compte(r, "51").TotalDebit);
+        Assert.Equal(1_000m, Compte(r, "61").TotalDebit);
+    }
+
+    [Fact]
+    public async Task Clients_and_suppliers_get_their_own_account_and_41_splits_per_client()
+    {
+        var s = await SeedGrandLivreAsync();
+        var g = s.GroupId;
+        await SeedAsync(db =>
+        {
+            db.Clients.Add(new Client { GroupId = g, Nom = "Awa", CreatedAt = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) });
+            db.Clients.Add(new Client { GroupId = g, Nom = "Bob", CreatedAt = new DateTime(2025, 1, 2, 0, 0, 0, DateTimeKind.Utc) });
+            db.Suppliers.Add(new Supplier { GroupId = g, Name = "Brasserie" });
+        });
+
+        // Numbered oldest first, and kept: a client added later takes the next number.
+        var clients = await SendAsync<List<ClientDto>>(s, HttpMethod.Get, "/api/ventes/clients");
+        Assert.Equal("41101", clients.Single(c => c.Nom == "Awa").CompteNumero);
+        Assert.Equal("41102", clients.Single(c => c.Nom == "Bob").CompteNumero);
+        var created = await SendAsync<ClientDto>(s, HttpMethod.Post, "/api/ventes/clients",
+            new SaveClientRequest("Carine", null, null, null, null, null, true));
+        Assert.Equal("41103", created.CompteNumero);
+        var suppliers = await SendAsync<List<SupplierDto>>(s, HttpMethod.Get, "/api/stock/suppliers");
+        Assert.Equal("40101", suppliers.Single().CompteNumero);
+
+        var r = await SendAsync<GrandLivreResponse>(s, HttpMethod.Get,
+            "/api/bilan/grand-livre?du=2025-03-01&au=2025-03-31&tzOffsetMinutes=0");
+        var compte = Compte(r, "41");
+        var tiers = compte.Tiers!;
+
+        // Awa's sale (10 000, 4 000 paid) on her account; the sales with no name on 41100 Clients divers.
+        var awa = tiers.Single(t => t.Numero == "41101");
+        Assert.Equal(("Awa", 10_000m, 4_000m, 6_000m), (awa.Nom, awa.TotalDebit, awa.TotalCredit, awa.SoldeCloture));
+        Assert.Equal(2, awa.Lignes.Count); // the sale and its payment, even with sales grouped by day
+        var divers = tiers.Single(t => t.Numero == "41100");
+        Assert.Equal((2_000m, 3_000m, 3_000m, 2_000m), (divers.SoldeOuverture, divers.TotalDebit, divers.TotalCredit, divers.SoldeCloture));
+        Assert.DoesNotContain(tiers, t => t.Nom == "Bob"); // nothing to show
+        // The clients add up to the account.
+        Assert.Equal(compte.SoldeCloture, tiers.Sum(t => t.SoldeCloture));
+        Assert.Null(Compte(r, "70").Tiers);
+    }
+
+    [Fact]
+    public async Task A_manual_ecriture_can_name_its_client_or_supplier_and_lands_on_their_account()
+    {
+        var s = await SeedGrandLivreAsync();
+        var g = s.GroupId;
+        var awa = new Client { GroupId = g, Nom = "Awa" };
+        var brasserie = new Supplier { GroupId = g, Name = "Brasserie" };
+        await SeedAsync(db => { db.Clients.Add(awa); db.Suppliers.Add(brasserie); });
+
+        var comptes = await SendAsync<BilanComptesResponse>(s, HttpMethod.Get, "/api/bilan/comptes");
+        var c41 = comptes.BilanComptes.Single(c => c.SousType == SousTypesCompte.Clients);
+        var c40 = comptes.BilanComptes.Single(c => c.SousType == SousTypesCompte.Fournisseurs);
+        var c70 = comptes.ResultatComptes.Single(c => c.NumeroCompte == "70");
+
+        var day = new DateOnly(2025, 3, 15);
+        var surAwa = await SendAsync<BilanEcritureDto>(s, HttpMethod.Post, "/api/bilan/ecritures",
+            new SaveBilanEcritureRequest(c41.Id, day, "Ancienne dette", 125_000m, 0m, TiersType: TiersTypes.Client, TiersId: awa.Id));
+        Assert.Equal("41101 · Awa", surAwa.TiersLabel);
+        await SendAsync<BilanEcritureDto>(s, HttpMethod.Post, "/api/bilan/ecritures",
+            new SaveBilanEcritureRequest(c40.Id, day, "Facture livraison", 0m, 80_000m, TiersType: TiersTypes.Fournisseur, TiersId: brasserie.Id));
+        await SendAsync<BilanEcritureDto>(s, HttpMethod.Post, "/api/bilan/ecritures",
+            new SaveBilanEcritureRequest(c41.Id, day, "Sans client", 1_000m, 0m));
+
+        // A client only goes on 41 Clients.
+        var refused = await SendAsync(s, HttpMethod.Post, "/api/bilan/ecritures",
+            new SaveBilanEcritureRequest(c40.Id, day, "Mauvais compte", 1m, 0m, TiersType: TiersTypes.Client, TiersId: awa.Id));
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        refused = await SendAsync(s, HttpMethod.Post, "/api/bilan/ecritures",
+            new SaveBilanEcritureRequest(c70.Id, day, "Résultat", 1m, 0m, TableType: TablesCompte.Resultat, TiersType: TiersTypes.Client, TiersId: awa.Id));
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+
+        var r = await SendAsync<GrandLivreResponse>(s, HttpMethod.Get,
+            "/api/bilan/grand-livre?du=2025-03-01&au=2025-03-31&tzOffsetMinutes=0");
+        var awaLigne = Compte(r, "41").Tiers!.Single(t => t.Numero == "41101");
+        Assert.Equal(135_000m, awaLigne.TotalDebit); // her sale (10 000) and the écriture (125 000)
+        Assert.Contains(awaLigne.Lignes, l => l.Libelle == "Ancienne dette");
+        Assert.Equal(1_000m, Compte(r, "41").Tiers!.Single(t => t.Nom == "Écritures saisies").TotalDebit);
+        var fournisseur = Assert.Single(Compte(r, "40").Tiers!);
+        Assert.Equal(("40101", "Brasserie", -80_000m), (fournisseur.Numero, fournisseur.Nom, fournisseur.SoldeCloture));
+    }
+
+    [Fact]
+    public async Task Grand_livre_follows_the_configuration_one_line_per_sale_and_needs_its_privilege()
+    {
+        var s = await SeedGrandLivreAsync();
+
+        var saved = await SendAsync<ComptabiliteParametresDto>(s, HttpMethod.Put, "/api/bilan/parametres",
+            new SaveComptabiliteParametresRequest(true, GrandLivreParVente: true));
+        Assert.True(saved.GrandLivreParVente);
+        // An older client sending only CalculAutomatique keeps the choice.
+        saved = await SendAsync<ComptabiliteParametresDto>(s, HttpMethod.Put, "/api/bilan/parametres",
+            new SaveComptabiliteParametresRequest(true));
+        Assert.True(saved.GrandLivreParVente);
+
+        var r = await SendAsync<GrandLivreResponse>(s, HttpMethod.Get,
+            "/api/bilan/grand-livre?du=2025-03-01&au=2025-03-31&compte=41&tzOffsetMinutes=0");
+        Assert.True(r.ParVente);
+        var clients = Assert.Single(r.Comptes);
+        Assert.Equal(["V-1", "V-1", "V-2", "V-2"], clients.Lignes.Select(l => l.Piece));
+        Assert.Equal("Vente V-1 - Awa", clients.Lignes[0].Libelle);
+        Assert.Equal(8_000m, clients.SoldeCloture);
+
+        Assert.Contains(Lonnii.Shared.Security.PrivilegeCatalog.Gestion, p => p.Name == Lonnii.Shared.Security.Priv.Gestion.ViewGrandLivre);
     }
 
     [Fact]

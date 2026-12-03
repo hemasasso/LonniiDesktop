@@ -171,7 +171,7 @@ public sealed class UpdateService(IServiceScopeFactory scopes, ILogger<UpdateSer
         {
             try
             {
-                using var scope = scopes.CreateScope();
+                await using var scope = scopes.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<UpdateDownloader>().CheckAsync(stoppingToken);
             }
             catch (OperationCanceledException) { return; }

@@ -69,8 +69,14 @@
                 <TextBlock Text="Couleur" Style="{StaticResource FieldLabel}" Margin="0,14,0,4" />
                 <WrapPanel x:Name="ColorPanel" Orientation="Horizontal" />
 
-                <TextBlock Text="Icône" Style="{StaticResource FieldLabel}" Margin="0,14,0,4" />
-                <TextBox x:Name="IconBox" ToolTip="Nom d'icône libre, ex. « cup », « box », « tag »" />
+                <DockPanel Margin="0,14,0,4">
+                    <TextBlock x:Name="IconChosenText" DockPanel.Dock="Right" FontSize="12"
+                               Foreground="{DynamicResource TextMuted}" VerticalAlignment="Bottom" />
+                    <TextBlock Text="Icône (montrée sur les produits sans photo)" Style="{StaticResource FieldLabel}" Margin="0" />
+                </DockPanel>
+                <ScrollViewer MaxHeight="168" VerticalScrollBarVisibility="Auto">
+                    <WrapPanel x:Name="IconPanel" Orientation="Horizontal" />
+                </ScrollViewer>
 
                 <CheckBox x:Name="ActiveCheck" Content="Catégorie active" Margin="0,16,0,0"
                           IsChecked="True" />

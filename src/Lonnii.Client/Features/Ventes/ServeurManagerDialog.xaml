@@ -52,6 +52,8 @@
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
                     <Button x:Name="ToggleActiveButton" Content="Désactiver"
                             Style="{StaticResource SecondaryButton}" Click="ToggleActive_Click" />
+                    <Button x:Name="DeleteButton" Content="Supprimer" Margin="8,0,0,0"
+                            Style="{StaticResource DangerButton}" Click="Delete_Click" />
                     <TextBlock x:Name="ErrorText" Foreground="{DynamicResource Danger}" Margin="12,0,0,0"
                                VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="380" FontSize="12" />
                 </StackPanel>

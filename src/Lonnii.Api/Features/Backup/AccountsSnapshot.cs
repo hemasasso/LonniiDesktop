@@ -47,6 +47,8 @@ internal static class AccountsSnapshot
             IdUserAdmin = groupe.IdUserAdmin,
             GestionAccess = groupe.DesktopGestionAccess,
             DesktopGestionAccess = groupe.DesktopGestionAccess,
+            DesktopActivityType = groupe.DesktopActivityType,
+            DesktopServicesStock = groupe.DesktopServicesStock,
             PrestationsEnabled = groupe.PrestationsEnabled,
             PrestationsLocation = groupe.PrestationsLocation,
             CurrencyLabel = groupe.CurrencyLabel,

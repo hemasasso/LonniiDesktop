@@ -51,12 +51,16 @@ public class ShippedHostTests : IAsyncLifetime
     {
         public List<string> Urls { get; } = [];
 
+        /// <summary>Answers as our server does for an espace it does not know (one made by hand).</summary>
+        public bool Refuse { get; set; }
+
         public Task<ActivationResponse> ActivateAsync(string baseUrl, ActivationRequest request, CancellationToken ct) =>
             throw new NotSupportedException();
 
         public Task<LicenceRefreshResponse> RefreshAsync(string baseUrl, LicenceRefreshRequest request, CancellationToken ct)
         {
             Urls.Add(baseUrl);
+            if (Refuse) throw new ActivationRefusedException("Espace introuvable. Contactez le support.", System.Net.HttpStatusCode.Forbidden); // what OCI answers for an unknown espace
             var now = DateTime.UtcNow;
             var deadline = now.AddDays(14);
             return Task.FromResult(new LicenceRefreshResponse(
@@ -160,14 +164,25 @@ public class ShippedHostTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Emptying_licence_server_url_and_the_licence_still_leaves_the_unsigned_window()
+    public async Task An_espace_without_a_signed_licence_is_locked_at_once_even_with_its_address_emptied()
     {
+        // Never activated by our server (added by hand in lonnii.db, or copied): no 14-day window on
+        // the installed version (user, 2026-11-30) - and emptying the address does not escape it.
         await Mutate((_, g) => g.LicenceServerUrl = "");
 
         var status = await _client.GetFromJsonAsync<LicenceStatusDto>($"/api/licence/status/{GroupId}");
 
         Assert.True(status!.Enforced);
-        Assert.InRange((status.Deadline!.Value - DateTime.UtcNow).TotalDays, 13.9, 14.1);
+        Assert.True(status.Expired);
+        Assert.Equal(LicenceGuard.UnsignedMessage, status.Message);
+
+        // Our server does not know it (made by hand): opening stays locked.
+        _licences.Refuse = true;
+        Assert.Equal(HttpStatusCode.Locked, (await OpenSessionAsync()).StatusCode);
+
+        // A real espace is not stuck: once our server signs its licence, opening fetches it and works.
+        _licences.Refuse = false;
+        Assert.Equal(HttpStatusCode.OK, (await OpenSessionAsync()).StatusCode);
     }
 
     [Fact]

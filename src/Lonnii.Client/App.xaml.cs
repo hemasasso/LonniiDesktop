@@ -65,6 +65,7 @@ public partial class App : Application
             new RoutedEventHandler((s, _) => {
                 if (s is not Window w) return;
                 if (w.Icon is null) w.Icon = AppIcon.Current;
+                if (Services.ClientPaths.IsTestProfile && !w.Title.EndsWith(" [TEST]")) w.Title += " [TEST]";
                 AppIcon.ApplyTaskbarIcon(w);
             }));
 
@@ -98,7 +99,30 @@ public partial class App : Application
         // hand the next person whoever signed in last. Older builds could save one; drop it.
         SessionStore.Clear();
 
+        // A sign-in that can no longer be renewed: say so, then back to the sign-in screen.
+        LonniiApiClient.SessionExpired += message => Dispatcher.BeginInvoke(() => OnSessionExpired(message));
+
         SignInAndOpenShell();
+    }
+
+    private bool _sessionExpiredShown;
+
+    /// <summary>
+    /// The host refused the session and renewing it failed. Rather than every screen answering
+    /// "Erreur 401", the user is told once to sign in again and OK takes them to the sign-in
+    /// window; the app starts over from there (espace choice, shell).
+    /// </summary>
+    private void OnSessionExpired(string message)
+    {
+        if (_sessionExpiredShown || MainWindow is not Lonnii.Client.MainWindow shell || !shell.IsVisible) return;
+        _sessionExpiredShown = true;
+
+        var owner = Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? shell;
+        MessageBox.Show(owner,
+            $"{message}\n\nVotre session doit être ouverte à nouveau. Cliquez sur OK pour vous reconnecter.",
+            "Session expirée", MessageBoxButton.OK, MessageBoxImage.Information);
+
+        shell.ReturnToSignIn();
     }
 
     /// <summary>
@@ -109,6 +133,7 @@ public partial class App : Application
     {
         // Between the sign-in window closing and the shell opening there is no window at all.
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        _sessionExpiredShown = false;
 
         // Cancelling the choice of espace goes back to sign-in rather than leaving a signed-in
         // user with nowhere to work.
@@ -150,8 +175,7 @@ public partial class App : Application
 
     /// <summary>Where crash details are written, beside the client's own settings.</summary>
     public static string CrashLogPath { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Lonnii", "client-errors.log");
+        Lonnii.Client.Services.ClientPaths.Root, "client-errors.log");
 
     private static void LogCrash(string source, Exception? exception)
     {
@@ -185,8 +209,7 @@ public partial class App : Application
 public class ClientSettings
 {
     private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Lonnii", "client-settings.json");
+        Lonnii.Client.Services.ClientPaths.Root, "client-settings.json");
 
     /// <summary>The host to connect to. Defaults to this machine, which is right on the host laptop.</summary>
     public string HostAddress { get; set; } = "localhost:5280";
@@ -221,6 +244,14 @@ public class ClientSettings
     public string? DeviceMode { get; set; }
 
     public static ClientSettings Load()
+    {
+        var settings = LoadFile();
+        // The Visual Studio test profile pins the throwaway API (LONNII_HOST).
+        if (Lonnii.Client.Services.ClientPaths.ForcedHost is { } host) settings.HostAddress = host;
+        return settings;
+    }
+
+    private static ClientSettings LoadFile()
     {
         try
         {

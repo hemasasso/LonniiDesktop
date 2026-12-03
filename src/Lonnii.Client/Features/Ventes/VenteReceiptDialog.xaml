@@ -11,15 +11,17 @@
         <Border DockPanel.Dock="Bottom" Padding="18,12"
                 Background="{DynamicResource Surface}"
                 BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">
+            <!-- The buttons are placed first and always keep their room; on a narrow window (58 mm
+                 ticket) the template name gives way and ends in "…" instead of pushing Fermer out. -->
             <DockPanel>
-                <TextBlock x:Name="TemplateText" DockPanel.Dock="Left" VerticalAlignment="Center"
-                           Foreground="{DynamicResource TextSecondary}" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
                     <Button Content="Fermer" IsCancel="True" Margin="0,0,8,0"
                             Style="{StaticResource SecondaryButton}" />
                     <Button x:Name="PrintButton" Content="🖨 Imprimer" IsDefault="True"
                             Style="{StaticResource PrimaryButton}" Click="Print_Click" />
                 </StackPanel>
+                <TextBlock x:Name="TemplateText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource TextSecondary}" />
             </DockPanel>
         </Border>
 

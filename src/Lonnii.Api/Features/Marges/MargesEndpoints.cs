@@ -92,10 +92,15 @@ public static class MargesEndpoints
                 // else before the product was renamed or reused: neither today's name,
                 // category nor purchase price describes what was actually sold, so it is
                 // treated like a line whose product was deleted.
+                // A vente-libre product (a service) has no purchase price at all, renamed or not:
+                // the rename must not turn its zero cost into a 30 % estimate.
+                var renamedVenteLibre = product is { VenteLibre: true } && !SameName(product.Name, r.NomProduit);
                 if (product is not null && !SameName(product.Name, r.NomProduit)) product = null;
 
                 decimal? unitCostAtSale = r.ProductId is not null && costAtSale.TryGetValue((r.Id, r.ProductId), out var c) ? c : null;
-                var (cost, source) = product is null && unitCostAtSale is null
+                var (cost, source) = renamedVenteLibre && unitCostAtSale is null
+                    ? (0m, MargeCostSources.Aucun)
+                    : product is null && unitCostAtSale is null
                     ? Estimate(r.PrixTotal)
                     : LineCost(unitCostAtSale ?? product?.CostPrice, r.PrixTotal, product?.VenteLibre ?? false, r.Quantite + (r.Quarts ?? 0) / 4m);
 

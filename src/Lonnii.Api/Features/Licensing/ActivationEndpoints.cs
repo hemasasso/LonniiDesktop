@@ -196,6 +196,10 @@ public static class ActivationEndpoints
             // the admin's password, which is what makes this the moment to hand it out.
             BackupToken: subscriptionRequired ? backupTokens.Create(groupe.Id, request.DeviceId) : null,
             // What the owner gave at sign-up, so their account on the shop's host has it too.
+            // The shop's activity as our server knows it, so a computer reinstalled for an existing
+            // shop keeps it and is not asked again. Null: a new shop, asked at its first opening.
+            ActivityType: groupe.DesktopActivityType,
+            ServicesStock: groupe.DesktopServicesStock,
             AdminUsername: user.Username,
             AdminPhone: user.Phone));
     }

@@ -39,6 +39,7 @@ public static class GroupEndpoints
             .RequireGroupScope().RequireGroupAdmin();
         scoped.MapPut("/name", RenameAsync).RequireGroupScope().RequireGroupAdmin();
         scoped.MapPut("/color", UpdateColorAsync).RequireGroupScope().RequireGroupAdmin();
+        scoped.MapPut("/activity", UpdateActivityAsync).RequireGroupScope().RequireGroupAdmin();
         scoped.MapPut("/currency", UpdateCurrencyAsync).RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageDevise);
         scoped.MapDelete("/session", CloseSessionAsync).RequireGroupScope();
 
@@ -242,6 +243,10 @@ public static class GroupEndpoints
             CurrencyLabel = activation.CurrencyLabel,
             LicenceServerUrl = serverUrl,
             LastLicenceCheckAt = activation.ActivatedAt,
+            // As our server knows it: kept for an existing shop, null (asked once) for a new one.
+            DesktopActivityType = ActivityTypes.IsKnown(activation.ActivityType)
+                ? ActivityTypes.Normalize(activation.ActivityType) : null,
+            DesktopServicesStock = activation.ServicesStock,
         };
         var device = new Device { GroupId = groupe.Id, DeviceId = deviceId, DeviceName = Environment.MachineName };
 
@@ -1076,5 +1081,96 @@ public static class GroupEndpoints
     private static GroupeDto ToDto(Groupe g, string role, bool isAdminGeneral, int memberCount) => new(
         g.Id, g.Nom, isAdminGeneral, role, g.DesktopGestionAccess,
         g.PrestationsEnabled, g.PrestationsLocation, memberCount, g.CreatedAt, g.CurrencyLabel, g.CurrencyBefore,
-        g.PhotoUrl, g.Color);
+        g.PhotoUrl, g.Color, ActivityTypes.Normalize(g.DesktopActivityType), g.DesktopServicesStock,
+        g.DesktopActivityType is not null);
+
+    /// <summary>
+    /// The shop's activity (Ventes régulières, Services, Cave, Pharmacie) and the services stock switch,
+    /// chosen by its admin at the first sign-in and changed in Configuration. Only what the apps show
+    /// changes. A host sends it to our server with its name and colour, so phones signing in from afar
+    /// see the same; a phone-only shop writes it on our server directly.
+    /// </summary>
+    private static async Task<IResult> UpdateActivityAsync(
+        UpdateActivityTypeRequest request, GroupScope scope, LonniiDbContext db,
+        ShopChangeNotifier notifier, Lonnii.Api.Features.Backup.CloudBackupRunner cloud, CancellationToken ct)
+    {
+        if (!ActivityTypes.IsKnown(request.ActivityType))
+            return Results.BadRequest(new ApiError("Type d'activité inconnu"));
+
+        var groupe = await db.Groupes.FirstAsync(g => g.Id == scope.GroupId, ct);
+        var type = ActivityTypes.Normalize(request.ActivityType);
+
+        // Changing a type already chosen reshapes the whole shop (menus, Prestations, Facturation…):
+        // the admin confirms with their own password (user, 2026-11-30), checked here and not only by
+        // the screen - a till left signed in must not be enough. The first choice needs none.
+        var changes = groupe.DesktopActivityType is not null
+            && (ActivityTypes.Normalize(groupe.DesktopActivityType) != type || groupe.DesktopServicesStock != request.ServicesStock);
+        if (changes)
+        {
+            if (string.IsNullOrEmpty(request.Password))
+                return Results.BadRequest(new ApiError("Le mot de passe de l'administrateur est requis pour changer le type d'activité."));
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.IdUser == scope.UserId, ct);
+            if (user?.Password is null || !BCrypt.Net.BCrypt.Verify(request.Password, user.Password))
+                return Results.Json(new ApiError("Mot de passe incorrect"), statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        groupe.DesktopActivityType = type;
+        // Kept whatever the type, so going back to Services finds the switch as it was left.
+        groupe.DesktopServicesStock = request.ServicesStock;
+
+        var settings = await db.VentesParametres.FirstOrDefaultAsync(p => p.GroupeId == scope.GroupId, ct);
+        if (settings is null && type != ActivityTypes.Commerce)
+            db.VentesParametres.Add(settings = new VentesParametres { GroupeId = scope.GroupId });
+        if (settings is not null) ApplyActivityDefaults(settings, type);
+
+        await db.SaveChangesAsync(ct);
+        // The menu changed (Prestations): phones and the other tills reload it within seconds.
+        notifier.Bump(scope.GroupId);
+        await cloud.PushNameAsync(scope.GroupId, ct);
+
+        var memberCount = await db.GroupMembers.CountAsync(m => m.IdGroupe == scope.GroupId, ct);
+        return Results.Ok(ToDto(groupe, scope.Privileges.Role, scope.IsAdminGeneral, memberCount));
+    }
+
+    /// <summary>
+    /// What each activity puts forward in Paramètres de vente / de stock. Options are only ever
+    /// switched ON here, never off: a shop that turned something on keeps it whatever it picks.
+    /// The one exception is the Serveur field's default word, swapped both ways for Services -
+    /// and only while it is still a default; a word the shop chose itself is never touched.
+    /// </summary>
+    internal static void ApplyActivityDefaults(VentesParametres settings, string type)
+    {
+        static bool Is(string? label, string value) =>
+            string.Equals(label?.Trim(), value, StringComparison.OrdinalIgnoreCase);
+
+        switch (type)
+        {
+            case ActivityTypes.Services:
+                // The person doing the work is named on each sale: the prestataire.
+                settings.ServeurEnabled = true;
+                break;
+            case ActivityTypes.Cave:
+                // Resold by the caisse and by ¼, ½, ¾ of a caisse; crates go back and forth.
+                settings.FractionsEnabled = true;
+                settings.EmballagesSuivi = true;
+                break;
+            case ActivityTypes.DebitBoisson:
+                // Waiters on each sale; bottles and crates are returned.
+                settings.ServeurEnabled = true;
+                settings.EmballagesSuivi = true;
+                break;
+        }
+
+        if (type == ActivityTypes.Services && (string.IsNullOrWhiteSpace(settings.ServeurLabel)
+                                               || Is(settings.ServeurLabel, ReceiptSettingsDefaults.ServeurLabel)))
+        {
+            settings.ServeurLabel = ActivityTypes.PrestataireLabel;
+            settings.ServeurLabelPlural = ActivityTypes.PrestataireLabelPlural;
+        }
+        else if (type != ActivityTypes.Services && Is(settings.ServeurLabel, ActivityTypes.PrestataireLabel))
+        {
+            settings.ServeurLabel = null;
+            settings.ServeurLabelPlural = null;
+        }
+    }
 }

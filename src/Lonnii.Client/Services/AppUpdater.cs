@@ -13,7 +13,9 @@ namespace Lonnii.Client.Services;
 /// <list type="bullet">
 /// <item>is that main computer: its Lonnii service installs it silently, no Windows prompt;</item>
 /// <item>is a till: downloads it, checks our signature itself - the main computer is just another
-/// machine on the network - and runs it, Windows asking for an administrator's permission.</item>
+/// machine on the network - and hands it to the "Lonnii Till Update" task, which checks it again and
+/// installs it with no prompt (<see cref="TillUpdate"/>); on a till installed before that task existed,
+/// runs it itself, Windows asking for an administrator's permission.</item>
 /// </list>
 /// Either way the app closes and starts again by itself once the installer has finished.
 /// </summary>
@@ -44,7 +46,10 @@ public static class AppUpdater
     /// Starts the installation. Returns null when it is under way and the app must now close, or
     /// the message to show when it could not start.
     /// </summary>
-    public static async Task<string?> InstallAsync(LonniiApiClient api, UpdateManifest manifest)
+    /// <param name="unattended">The night install with nobody at the computer: only the ways with no
+    /// Windows prompt (the service on the main computer, the till task); a prompt at 3 a.m. would wait
+    /// for nobody, so without them it gives up and the banner stays for the day.</param>
+    public static async Task<string?> InstallAsync(LonniiApiClient api, UpdateManifest manifest, bool unattended = false)
     {
         if (ServerIsThisComputer(api.BaseAddress))
         {
@@ -61,10 +66,10 @@ public static class AppUpdater
             }
         }
 
-        return await InstallWithPromptAsync(api, manifest);
+        return await InstallWithPromptAsync(api, manifest, unattended);
     }
 
-    private static async Task<string?> InstallWithPromptAsync(LonniiApiClient api, UpdateManifest manifest)
+    private static async Task<string?> InstallWithPromptAsync(LonniiApiClient api, UpdateManifest manifest, bool unattended)
     {
         if (!manifest.IsGenuine())
             return "Cette mise à jour n'est pas signée par Lonnii. Elle n'a pas été installée.";
@@ -89,6 +94,20 @@ public static class AppUpdater
             return "Le fichier reçu ne correspond pas à la version signée par Lonnii. Il n'a pas été installé.";
         }
 
+        // Without the Windows prompt when the installer registered the till task (from 1.0.27):
+        // a cashier's own Windows account cannot pass that prompt.
+        if (await StartTillTaskAsync(manifest, path))
+        {
+            StartAgainAfterInstall();
+            return null;
+        }
+
+        if (unattended)
+        {
+            try { File.Delete(path); } catch (IOException) { }
+            return "Installation automatique impossible sans l'autorisation de Windows sur cet ordinateur.";
+        }
+
         try
         {
             // /SILENT: a progress bar but no questions. The installer keeps this computer's
@@ -110,6 +129,56 @@ public static class AppUpdater
 
         StartAgainAfterInstall();
         return null;
+    }
+
+    /// <summary>
+    /// Hands the checked installer to the "Lonnii Till Update" task (see <see cref="TillUpdate"/>),
+    /// which installs it as SYSTEM. True once the installer is running; false when the task is missing
+    /// (installed before 1.0.27), refused it, or did not start - then the prompted way is used.
+    /// </summary>
+    private static async Task<bool> StartTillTaskAsync(UpdateManifest manifest, string installerPath)
+    {
+        try
+        {
+            if (await SchtasksAsync("/Query", "/TN", TillUpdate.TaskName) != 0) return false;
+            TillUpdate.Drop(TillUpdate.DropDirectory, manifest, installerPath);
+            if (await SchtasksAsync("/Run", "/TN", TillUpdate.TaskName) != 0) return false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            return false;
+        }
+
+        // /Run only says Windows took the order; the task checks the file, then starts the installer.
+        var name = Path.GetFileNameWithoutExtension(manifest.FileName);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (Process.GetProcessesByName(name).Length > 0) return true;
+            await Task.Delay(500);
+        }
+        return false;
+    }
+
+    private static async Task<int> SchtasksAsync(params string[] args)
+    {
+        var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var arg in args) info.ArgumentList.Add(arg);
+        using var process = Process.Start(info);
+        if (process is null) return -1;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try { await process.WaitForExitAsync(timeout.Token); }
+        catch (OperationCanceledException) { return -1; }
+        await Task.WhenAll(output, error);
+        return process.ExitCode;
     }
 
     /// <summary>

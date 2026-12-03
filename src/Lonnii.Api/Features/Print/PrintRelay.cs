@@ -140,14 +140,14 @@ public sealed class PrintRelayService(IServiceScopeFactory scopes, ILogger<Print
             {
                 if (DateTime.UtcNow - loadedAt > TimeSpan.FromMinutes(1))
                 {
-                    using var s = scopes.CreateScope();
+                    await using var s = scopes.CreateAsyncScope();
                     groupIds = await s.ServiceProvider.GetRequiredService<LonniiDbContext>().CloudBackupStates
                         .Where(x => x.DeviceToken != null).Select(x => x.GroupId).ToListAsync(stoppingToken);
                     loadedAt = DateTime.UtcNow;
                 }
                 foreach (var groupId in groupIds)
                 {
-                    using var scope = scopes.CreateScope();
+                    await using var scope = scopes.CreateAsyncScope();
                     await scope.ServiceProvider.GetRequiredService<PrintRelay>().PassAsync(groupId, stoppingToken);
                 }
             }

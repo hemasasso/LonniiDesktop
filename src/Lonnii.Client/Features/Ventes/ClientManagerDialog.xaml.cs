@@ -46,7 +46,7 @@ public partial class ClientManagerDialog : Window
             : Client.EmballagesDus < 0 ? $"crédit {SaleCharges.CountLabel(-Client.EmballagesDus)}" : "—";
         public string ConsigneDisplay => Client.ConsigneVersee > 0 ? Money.Format(Client.ConsigneVersee) : "—";
         public string DernierDisplay => Client.DernierAchat?.ToLocalTime().ToString("dd/MM/yyyy", French) ?? "—";
-        public string FicheDisplay => !Client.IsRegistered ? "non enregistré" : Client.IsActive ? "enregistré" : "désactivé";
+        public string FicheDisplay => Client.IsDivers ? "sans nom / N/A" : !Client.IsRegistered ? "non enregistré" : Client.IsActive ? "enregistré" : "désactivé";
     }
 
     public ClientManagerDialog(AppSession session)
@@ -210,12 +210,13 @@ public partial class ClientManagerDialog : Window
     private void Grid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         var client = Selected;
-        EditButton.IsEnabled = _canManage && client is not null;
+        // Clients divers (no name, "N/A"…) is not a person: nothing to register, no sales to look up by name.
+        EditButton.IsEnabled = _canManage && client is not null && !client.IsDivers;
         EditButton.Content = client?.IsRegistered == false ? "Enregistrer ce client" : "Modifier";
         ToggleActiveButton.IsEnabled = _canManage && client?.IsRegistered == true;
         ToggleActiveButton.Content = client?.IsActive == false ? "Activer" : "Désactiver";
-        ShowSalesButton.IsEnabled = client is { NombreAchats: > 0 };
-        EmballagesButton.IsEnabled = client is not null;
+        ShowSalesButton.IsEnabled = client is { NombreAchats: > 0, IsDivers: false };
+        EmballagesButton.IsEnabled = client is { IsDivers: false };
     }
 
     /// <summary>Records empties brought back without a sale; lowers "Emballages dus".</summary>

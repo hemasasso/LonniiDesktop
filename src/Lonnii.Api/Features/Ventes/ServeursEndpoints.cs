@@ -28,6 +28,21 @@ public static class ServeursEndpoints
             .RequireGroupScope().RequireAnyPrivilege(Priv.Gestion.CreateVente, Priv.Gestion.ManageClients);
         serveurs.MapPut("/{id}", UpdateAsync)
             .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageClients);
+
+        // Each sale keeps the serveur's name on its own row (ventes.serveur_nom) and the stats fall
+        // back to it, so removing a name from the list rewrites no history.
+        serveurs.MapDelete("/{id}", DeleteAsync)
+            .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageClients);
+    }
+
+    private static async Task<IResult> DeleteAsync(string id, GroupScope scope, LonniiDbContext db, CancellationToken ct)
+    {
+        var serveur = await db.Serveurs.FirstOrDefaultAsync(s => s.Id == id && s.GroupId == scope.GroupId, ct);
+        if (serveur is null) return Results.NotFound(new ApiError("Introuvable"));
+
+        db.Serveurs.Remove(serveur);
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> ListAsync(GroupScope scope, LonniiDbContext db, CancellationToken ct)

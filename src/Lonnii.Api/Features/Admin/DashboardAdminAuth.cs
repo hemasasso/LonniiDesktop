@@ -24,6 +24,33 @@ public sealed class DashboardAuthOptions
 }
 
 /// <summary>
+/// Checks the proof that a dashboard admin just re-typed their password, for one weighty action. The
+/// dashboard login service on AWS issues it (POST /dashboard-admin/confirm-password): ES256, audience
+/// <c>lonnii-dashboard-confirm</c>, five minutes, carrying the admin's id and the action's purpose.
+/// </summary>
+public sealed class DashboardConfirmation(SecurityKey[] keys)
+{
+    public async Task<bool> VerifyAsync(string? token, string adminId, string purpose)
+    {
+        if (string.IsNullOrWhiteSpace(token) || keys.Length == 0) return false;
+        var result = await new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().ValidateTokenAsync(token,
+            new TokenValidationParameters
+            {
+                ValidIssuer = "lonnii-dashboard-auth",
+                ValidAudience = "lonnii-dashboard-confirm",
+                ValidAlgorithms = [SecurityAlgorithms.EcdsaSha256],
+                IssuerSigningKeys = keys,
+                ClockSkew = TimeSpan.FromMinutes(1),
+            });
+        if (!result.IsValid) return false;
+
+        static string? Claim(IDictionary<string, object> claims, string name) =>
+            claims.TryGetValue(name, out var value) ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) : null;
+        return Claim(result.Claims, "adminId") == adminId && Claim(result.Claims, "purpose") == purpose;
+    }
+}
+
+/// <summary>
 /// Lets the admin dashboard call this API. Its tokens are signed by the dashboard login service on
 /// AWS (dashboard-auth), which keeps the admin accounts in its own database so the dashboard opens
 /// even when this server is down.
@@ -50,6 +77,7 @@ public static class DashboardAdminAuth
         builder.Services.AddSingleton(options);
 
         var keys = LoadKeys(options.PublicKeyFile);
+        builder.Services.AddSingleton(new DashboardConfirmation(keys));
 
         auth.AddJwtBearer(Scheme, jwt =>
         {

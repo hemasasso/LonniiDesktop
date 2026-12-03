@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "Lonnii.Client (test local)": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "LONNII_CLIENT_FOLDER": "Lonnii-test",
+        "LONNII_HOST": "localhost:5290"
+      }
+    },
+    "Lonnii.Client (boutique installée)": {
+      "commandName": "Project"
+    }
+  }
+}

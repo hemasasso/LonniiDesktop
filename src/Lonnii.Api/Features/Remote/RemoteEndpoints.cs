@@ -220,7 +220,10 @@ public static class RemoteEndpoints
             new GroupeDto(
                 shop.Id, shop.Nom, privileges.IsAdminGeneral, privileges.Role, shop.DesktopGestionAccess,
                 shop.PrestationsEnabled, shop.PrestationsLocation, memberCount, shop.CreatedAt,
-                shop.CurrencyLabel, shop.CurrencyBefore, shop.PhotoUrl, shop.Color)));
+                shop.CurrencyLabel, shop.CurrencyBefore, shop.PhotoUrl, shop.Color,
+                ActivityTypes.Normalize(shop.DesktopActivityType), shop.DesktopServicesStock,
+                // From afar nobody is asked: the choice is made at the shop.
+                ActivityTypeChosen: true)));
     }
 
     /// <summary>What the screen needs to say how old what it shows is.</summary>

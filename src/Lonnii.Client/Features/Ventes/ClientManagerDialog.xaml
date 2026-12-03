@@ -98,6 +98,7 @@
                       MouseDoubleClick="Grid_DoubleClick" SelectionChanged="Grid_SelectionChanged">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="#" Binding="{Binding Rank}" Width="40" />
+                    <DataGridTextColumn Header="N° compte" Binding="{Binding Client.CompteNumero}" Width="85" />
                     <DataGridTextColumn Header="Nom" Binding="{Binding Client.Nom}" Width="220" />
                     <DataGridTextColumn Header="Téléphone" Binding="{Binding Client.Telephone}" Width="130" />
                     <DataGridTextColumn Header="Achats" Binding="{Binding Client.NombreAchats}" Width="70">

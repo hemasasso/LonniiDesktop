@@ -223,7 +223,13 @@ public class LicenceGuard(
             return Status(signedDeadline, now, ExpiredMessage);
         }
 
-        // No signed licence yet: a window to fetch one, which deleting the row cannot stretch past
+        // Installed version: no signed licence = never activated by our server - an espace added by hand
+        // in lonnii.db, or copied from elsewhere (user, 2026-11-30). Locked straight away instead of the
+        // window below; a real espace is not stuck, since session opening fetches its licence at once
+        // (NeedsSignedLicence) and a refusal from our server keeps a fake one locked.
+        if (ShippedHost.IsShipped) return Locked(UnsignedMessage, null);
+
+        // Development and tests: a window to fetch one, which deleting the row cannot stretch past
         // the build's own cap.
         var state = await db.HostLicences.FirstOrDefaultAsync(h => h.GroupId == groupe.Id, ct);
         if (state is null) db.HostLicences.Add(state = new HostLicence { GroupId = groupe.Id });

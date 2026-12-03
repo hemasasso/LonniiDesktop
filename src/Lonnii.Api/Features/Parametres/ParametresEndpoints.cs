@@ -39,15 +39,18 @@ public static class ParametresEndpoints
         // (GroupEndpoints.UpdateCurrencyAsync): the company name and the payment QR code on
         // a customer-facing document are not something a till operator should be able to
         // change quietly.
-        parametres.MapPut("/recu", UpdateAsync).RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageRecuFacture);
+        // One row behind three "Configurer" screens (vente, stock, reçus): any of their rights opens
+        // the save, then UpdateAsync refuses a change to a group of fields the person may not touch.
+        parametres.MapPut("/recu", UpdateAsync).RequireGroupScope().RequireAnyPrivilege(
+            Priv.Gestion.ManageRecuFacture, Priv.Gestion.ManageParametresVente, Priv.Gestion.ManageParametresStock);
 
-        // "Activer remise" (Configuration): shows or hides the till's remise fields, desktop and phone.
+        // "Activer remise" (Paramètres de vente): shows or hides the till's remise fields, desktop and phone.
         parametres.MapPut("/recu/remise", SaveRemiseAsync)
-            .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageRecuFacture);
+            .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageParametresVente);
 
-        // Configuration: show or hide Qté and Prix on the Nouvelle Vente tiles, desktop and phone.
+        // Paramètres de vente: show or hide Qté and Prix on the Nouvelle Vente tiles, desktop and phone.
         parametres.MapPut("/recu/tuiles", SaveTileDisplayAsync)
-            .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageRecuFacture);
+            .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageParametresVente);
 
         parametres.MapPost("/recu/logo", UploadLogoAsync)
             .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageRecuFacture).DisableAntiforgery();
@@ -78,6 +81,7 @@ public static class ParametresEndpoints
         if (Validate(request) is { } error) return error;
 
         var row = await LoadOrCreateAsync(scope.GroupId, db, ct);
+        var (venteAvant, stockAvant, recuAvant) = (VenteFields(row), StockFields(row), RecuFields(row));
 
         row.CompanyName = Blank(request.CompanyName);
         row.NoteUnderQr = Blank(request.NoteUnderQr);
@@ -152,10 +156,54 @@ public static class ParametresEndpoints
         if (request.PageOrientation is not null)
             row.PageOrientation = PageOrientations.Normalise(request.PageOrientation);
 
+        // Nothing is saved if a group the person may not manage would change (user, 2026-11-30).
+        var refuse = (VenteFields(row) != venteAvant && !scope.Privileges.HasGestion(Priv.Gestion.ManageParametresVente))
+            ? "les paramètres de vente"
+            : (StockFields(row) != stockAvant && !scope.Privileges.HasGestion(Priv.Gestion.ManageParametresStock))
+                ? "les paramètres de stock"
+                : (RecuFields(row) != recuAvant && !scope.Privileges.HasGestion(Priv.Gestion.ManageRecuFacture))
+                    ? "les reçus et factures"
+                    : null;
+        if (refuse is not null)
+            return Results.Json(new ApiError($"Vous n'avez pas le droit de modifier {refuse}."),
+                statusCode: StatusCodes.Status403Forbidden);
+
         row.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
 
         return Results.Ok(ToDto(row));
+    }
+
+    // Compared as the screens show them (ToDto: defaults filled in, sections parsed), not as stored:
+    // a screen sends back every field, and a default it displays must not count as a change.
+
+    /// <summary>Paramètres de vente: how a sale is charged and who served it.</summary>
+    private static string VenteFields(VentesParametres row)
+    {
+        var r = ToDto(row);
+        return string.Join('|', r.TvaRate, r.TvaMode, r.ServeurEnabled, r.ServeurLabel, r.ServeurLabelPlural,
+            r.PrelevementRate, r.LivraisonEnabled, r.PrelevementApresTva, r.PrelevementLabel, r.EffortGuerreLabel,
+            r.EffortGuerreEnabled);
+    }
+
+    /// <summary>Paramètres de stock: fractions and emballages.</summary>
+    private static string StockFields(VentesParametres row)
+    {
+        var r = ToDto(row);
+        return string.Join('|', r.FractionsEnabled, r.EmballagesSuivi, r.EmballagesUnite, r.EmballagesCreditAccepte);
+    }
+
+    /// <summary>Reçus et factures: everything printed on the paper.</summary>
+    private static string RecuFields(VentesParametres row)
+    {
+        var r = ToDto(row);
+        static string List(IReadOnlyList<string>? l) => l is null ? "" : string.Join(',', l.Order(StringComparer.Ordinal));
+        return string.Join('|', r.CompanyName, r.NoteUnderQr, r.ReceiptTitle, r.FactureTitle, r.FactureNoticeTitle,
+            r.FactureNoticeText, r.FactureFooterText, r.ReceiptFooterText, r.SellerLabel, r.AvoirNoticeTitle,
+            r.AvoirNoticeText, r.FontFamily, r.FontSize, r.ReceiptTitleFontSize, r.FactureTitleFontSize, r.ReceiptTemplate,
+            r.FactureTemplate, List(r.ReceiptHiddenSections), List(r.FactureHiddenSections), r.CompanyAddress,
+            r.CompanyPhone, r.CompanyEmail, r.CompanyLegalInfo, r.LegalFooterText, r.ReceiptPrintAfterSale,
+            r.FacturePrintAfterSale, r.ReceiptAmountInWords, r.FactureAmountInWords, r.PageOrientation);
     }
 
     private static Task<IResult> UploadLogoAsync(

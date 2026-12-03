@@ -32,6 +32,10 @@ public partial class CustomerDisplayWindow : Window
     private double _scale = 0.8;
     private bool _portrait;
 
+    // Selling with the Côte à côte picture kept on its half (see ArrangeSplit).
+    private bool _split;
+    private CustomerDisplaySnapshot? _last;
+
     /// <param name="preview">An ordinary window with a title bar, for trying the layout on a
     /// machine that has no second screen.</param>
     public CustomerDisplayWindow(bool preview = false)
@@ -122,7 +126,8 @@ public partial class CustomerDisplayWindow : Window
         if (portrait == _portrait) return;
         _portrait = portrait;
         ArrangeBody();
-        if (IdlePanel.Visibility == Visibility.Visible) ArrangeIdle();
+        if (_last is { } last) Show(last);
+        else if (IdlePanel.Visibility == Visibility.Visible) ArrangeIdle();
     }
 
     // --- Layout: the five models ---
@@ -133,7 +138,7 @@ public partial class CustomerDisplayWindow : Window
         if (BodyGrid is null) return;
 
         // Stacked: the summary under (or, for Grand total, above) a full-width basket.
-        var stacked = _portrait || _layout == DisplayLayouts.Bandeau;
+        var stacked = _portrait || _split || _layout == DisplayLayouts.Bandeau;
         var totalFirst = _layout == DisplayLayouts.GrandTotal;
 
         if (stacked)
@@ -192,7 +197,7 @@ public partial class CustomerDisplayWindow : Window
         if (_layout == DisplayLayouts.Minimal)
         {
             // Flat: the two blocks are separated by a line rather than floating cards.
-            SummaryCard.BorderThickness = _portrait ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
+            SummaryCard.BorderThickness = _portrait || _split ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
             ItemsCard.BorderThickness = new Thickness(0);
         }
 
@@ -244,6 +249,7 @@ public partial class CustomerDisplayWindow : Window
         ArrangeBody();
         StyleForLayout();
         StylePill();
+        if (_last is { } last) Show(last);
     }
 
     /// <summary>The "3 articles" pill: the model's own colours, unless the shop chose white.</summary>
@@ -324,18 +330,80 @@ public partial class CustomerDisplayWindow : Window
 
     public void Show(CustomerDisplaySnapshot s)
     {
+        _last = s;
+        var split = s.Mode == DisplayMode.Selling && KeepsPictureWhileSelling;
+        ArrangeSplit(split);
+
         SellingPanel.Visibility          = s.Mode == DisplayMode.Selling           ? Visibility.Visible : Visibility.Collapsed;
-        IdlePanel.Visibility             = s.Mode == DisplayMode.Idle              ? Visibility.Visible : Visibility.Collapsed;
+        IdlePanel.Visibility             = s.Mode == DisplayMode.Idle || split     ? Visibility.Visible : Visibility.Collapsed;
         PaymentConfirmedPanel.Visibility = s.Mode == DisplayMode.PaymentConfirmed  ? Visibility.Visible : Visibility.Collapsed;
         ThanksPanel.Visibility           = s.Mode == DisplayMode.Thanks            ? Visibility.Visible : Visibility.Collapsed;
 
         switch (s.Mode)
         {
-            case DisplayMode.Selling:           ShowSelling(s); break;
+            case DisplayMode.Selling:           ShowSelling(s); if (split) ShowSellBand(s); break;
             case DisplayMode.PaymentConfirmed:  ShowPaymentConfirmed(s); break;
             case DisplayMode.Thanks:            ShowThanks(s); break;
             default:                            ShowIdle(s); break;
         }
+    }
+
+    /// <summary>Côte à côte with a picture, landscape, and the shop left the option on: the
+    /// picture stays where the welcome screen had it while the sale is rung up.</summary>
+    private bool KeepsPictureWhileSelling =>
+        _idle.IdleMediaWhileSelling && _idle.IdleLayout == IdleLayouts.CoteACote && HasMedia && !_portrait;
+
+    /// <summary>Splits the canvas in two for a sale with the picture kept: the welcome panel
+    /// (picture + bottom band) on the picture's side, the basket and totals on the other.
+    /// Undone for every other screen.</summary>
+    private void ArrangeSplit(bool split)
+    {
+        var mediaColumn = _idle.IdleMediaRight ? 1 : 0;
+        Canvas.ColumnDefinitions[1].Width = split ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        Place(IdlePanel, row: 0, column: split ? mediaColumn : 0, span: split ? 1 : 2);
+        Place(SellingPanel, row: 0, column: split ? 1 - mediaColumn : 0, span: split ? 1 : 2);
+        IdleSellBand.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
+
+        if (split)
+        {
+            IdlePanel.ColumnDefinitions[1].Width = new GridLength(0);
+            IdlePanel.RowDefinitions[1].Height = new GridLength(0);
+            IdleMediaHost.Visibility = Visibility.Visible;
+            Place(IdleMediaHost, row: 0, column: 0, span: 2);
+            System.Windows.Controls.Grid.SetRowSpan(IdleMediaHost, 1);
+            IdleTextHost.Visibility = Visibility.Collapsed;
+            if (IdleMediaVideo.Visibility == Visibility.Visible) IdleMediaVideo.Play();
+        }
+
+        if (split == _split) return;
+        _split = split;
+        ArrangeBody();
+        StyleForLayout();
+    }
+
+    /// <summary>The welcome screen's name, title, message and QR code, in the band at the bottom
+    /// of the kept picture.</summary>
+    private void ShowSellBand(CustomerDisplaySnapshot s)
+    {
+        var o = _idle;
+        BandCompany.Text = s.Branding.Company;
+        BandCompany.Visibility = o.IdleShowCompany && !string.IsNullOrWhiteSpace(s.Branding.Company) ? Visibility.Visible : Visibility.Collapsed;
+        BandTitle.Text = o.IdleTitle ?? string.Empty;
+        BandTitle.Visibility = string.IsNullOrWhiteSpace(o.IdleTitle) ? Visibility.Collapsed : Visibility.Visible;
+        BandMessage.Text = o.IdleMessage ?? string.Empty;
+        BandMessage.Visibility = string.IsNullOrWhiteSpace(o.IdleMessage) ? Visibility.Collapsed : Visibility.Visible;
+
+        BandQr.Source = o.IdleShowQr && s.Branding.Qr is { } qr ? ImageHelper.FromBytes(qr) : null;
+        var qrNote = o.IdleShowQr ? s.Branding.QrNote : null;
+        BandQrBox.Visibility = BandQr.Source is null && string.IsNullOrWhiteSpace(qrNote) ? Visibility.Collapsed : Visibility.Visible;
+        BandQrCard.Visibility = BandQr.Source is null ? Visibility.Collapsed : Visibility.Visible;
+        BandQrNote.Text = qrNote ?? string.Empty;
+        BandQrNote.Visibility = string.IsNullOrWhiteSpace(qrNote) ? Visibility.Collapsed : Visibility.Visible;
+
+        // Nothing to say: no band over the picture at all.
+        var empty = BandCompany.Visibility != Visibility.Visible && BandTitle.Visibility != Visibility.Visible
+            && BandMessage.Visibility != Visibility.Visible && BandQrBox.Visibility != Visibility.Visible;
+        IdleSellBand.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void ShowPaymentConfirmed(CustomerDisplaySnapshot s)
@@ -471,6 +539,7 @@ public partial class CustomerDisplayWindow : Window
         rows[0].Height = new GridLength(1, GridUnitType.Star);
         rows[1].Height = new GridLength(0);
         IdleMediaHost.Visibility = Visibility.Collapsed;
+        IdleTextHost.Visibility = Visibility.Visible;
         IdleTextHost.Background = Brushes.Transparent;
         IdleTextBox.Margin = new Thickness(40);
         IdleTextBox.MaxHeight = double.PositiveInfinity;

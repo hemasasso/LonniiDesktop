@@ -1,0 +1,24 @@
+Assistance à distance - RustDesk
+================================
+
+Ce dossier contient RustDesk, un logiciel libre de prise en main à distance, utilisé par
+Lonnii Business pour l'assistance (menu du compte > « Assistance à distance… », ou le lien
+de la fenêtre de connexion).
+
+- RustDesk n'est lancé que lorsque vous le demandez et l'acceptez.
+- Un technicien ne peut se connecter qu'avec l'identifiant et le mot de passe que vous lui
+  donnez ; le mot de passe change à chaque session.
+- Rien n'est enregistré. Vous pouvez arrêter à tout moment (bouton « Arrêter l'assistance »
+  dans Lonnii, ou en fermant RustDesk).
+- Les sessions passent par le serveur de Lonnii (assistance.lonnii.com).
+
+Licence
+-------
+RustDesk est distribué ici sans modification, comme programme séparé de Lonnii Business.
+Copyright (c) Purslane Ltd. et les contributeurs de RustDesk.
+Licence : GNU Affero General Public License, version 3 (AGPL-3.0)
+          https://www.gnu.org/licenses/agpl-3.0.html
+Code source de la version fournie (__RUSTDESK_VERSION__) :
+          https://github.com/rustdesk/rustdesk/tree/__RUSTDESK_VERSION__
+Fichier d'origine : https://github.com/rustdesk/rustdesk/releases/tag/__RUSTDESK_VERSION__
+SHA-256 : __RUSTDESK_SHA256__

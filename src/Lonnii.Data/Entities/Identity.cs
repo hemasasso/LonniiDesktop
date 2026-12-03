@@ -72,6 +72,19 @@ public class Groupe
     public bool DesktopGestionAccess { get; set; } = true;
 
     /// <summary>
+    /// <c>groupes.desktop_activity_type</c>: commerce, services, cave or pharmacie, as
+    /// <c>Lonnii.Shared.Contracts.ActivityTypes</c>. Chosen by the shop's admin at the first sign-in,
+    /// changed in Configuration; the host sends it to our server with the name and colour. Null = not
+    /// chosen yet (a new espace; read as commerce until then). Every espace that existed before this
+    /// column was set to commerce, so it is never asked. Shapes what the apps show, never what a user may do.
+    /// </summary>
+    public string? DesktopActivityType { get; set; }
+
+    /// <summary><c>groupes.desktop_services_stock</c>: a services espace that also keeps a stock
+    /// ("Gérer aussi un stock"). Ignored for a commerce, which always has it.</summary>
+    public bool DesktopServicesStock { get; set; }
+
+    /// <summary>
     /// Feature toggle for the Prestations module. Maps to <c>prestations_access</c>, not the
     /// <c>prestations_enabled</c> this name would otherwise produce - see the column map in
     /// LonniiDbContext. Named for the live column, which is what an import has to match.

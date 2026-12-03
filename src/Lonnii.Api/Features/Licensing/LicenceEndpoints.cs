@@ -35,6 +35,8 @@ public static class LicenceEndpoints
         var group = app.MapGroup("/api/licence").WithTags("Licence");
 
         group.MapPost("/refresh", RefreshAsync);
+        // A shop's host saying who is working there now, for the dashboard's "Temps réel".
+        group.MapPost("/presence", PresenceAsync);
 
         // The installation's side: the shop's own host asks the licence server for a fresh
         // deadline, and reports where the workspace stands. Neither is group-scoped, because
@@ -216,6 +218,64 @@ public static class LicenceEndpoints
     {
         if (!ShippedHost.IsShipped && db.Database.IsNpgsql()) return Results.NotFound();
         return Results.Ok(await guard.CheckAsync(groupId, ct));
+    }
+
+    /// <summary>The most people one report may carry; a shop has a handful of tills and phones.</summary>
+    private const int MaxPresencePeople = 100;
+
+    /// <summary>
+    /// Who is working at the shop, as its host saw them in the last few minutes. Same credentials as a
+    /// refresh (the espace and one of its bound, unrevoked machines) and only ever a dashboard hint: it
+    /// moves no clock and changes nothing the licence depends on, so it is kept in memory and nowhere else.
+    /// </summary>
+    private static async Task<IResult> PresenceAsync(
+        PresenceReportRequest request, LonniiDbContext db, Lonnii.Api.Features.Admin.ShopPresence presence,
+        Lonnii.Api.Features.Admin.AssistanceSessions assistance, HttpContext http, CancellationToken ct)
+    {
+        // Only our server collects this: a shop's host has nobody to show it to.
+        if (!presence.IsServer) return Results.NotFound();
+        if (string.IsNullOrWhiteSpace(request.GroupId) || string.IsNullOrWhiteSpace(request.DeviceId))
+            return Results.BadRequest(new ApiError("Requête incomplète."));
+
+        var allowed = await db.Groupes.AnyAsync(g => g.Id == request.GroupId && !g.IsDeleted
+                && g.ApprovalStatus == ApprovalStatuses.Approved, ct)
+            && await db.Devices.AnyAsync(d => d.GroupId == request.GroupId && d.DeviceId == request.DeviceId
+                && d.RevokedAt == null, ct);
+        if (!allowed) return Results.Json(new ApiError("Poste non autorisé."), statusCode: StatusCodes.Status403Forbidden);
+
+        static string? Cut(string? v, int max) =>
+            string.IsNullOrWhiteSpace(v) ? null : v.Trim().Length > max ? v.Trim()[..max] : v.Trim();
+
+        var now = DateTime.UtcNow;
+        var people = (request.People ?? [])
+            .Where(p => p.LastSeenSecondsAgo is >= 0 and <= 600)
+            .Take(MaxPresencePeople)
+            .Select(p => new Lonnii.Api.Features.Admin.PresenceEntry(
+                request.GroupId, Lonnii.Api.Features.Admin.ShopConnectionKinds.Shop,
+                Cut(p.UserId, 80), Cut(p.UserEmail, 200), Cut(p.UserName, 120), Cut(p.DeviceId, 80),
+                Cut(p.DeviceName, 80), Cut(p.Platform, 20), Cut(p.AppVersion, 20), Cut(p.IpAddress, 64),
+                now.AddSeconds(-Math.Clamp(p.SinceSecondsAgo, p.LastSeenSecondsAgo, 86_400)),
+                now.AddSeconds(-p.LastSeenSecondsAgo)))
+            .ToList();
+
+        presence.AddReported(request.GroupId, people, now);
+
+        // Remote assistance opened at the shop: its RustDesk ID for the dashboard's "Connecter", and the
+        // record of who opened it, when and for how long. Ages over a day are not believed.
+        var rustDeskId = new System.Text.RegularExpressions.Regex("^[0-9A-Za-z]{3,20}$");
+        var sessions = (request.Assistance ?? [])
+            .Where(s => Guid.TryParse(s.SessionId, out _)
+                        && s.OpenedSecondsAgo is >= 0 and <= 86_400 && s.LastSeenSecondsAgo >= 0 && s.LastSeenSecondsAgo <= s.OpenedSecondsAgo
+                        && (s.RustDeskId is null || rustDeskId.IsMatch(s.RustDeskId)))
+            .Take(20)
+            .Select(s => new Lonnii.Api.Features.Admin.AssistanceEntry(
+                request.GroupId, s.SessionId, s.RustDeskId, Cut(s.UserId, 80), Cut(s.UserEmail, 200), Cut(s.UserName, 120),
+                Cut(s.DeviceName, 80), Cut(s.Platform, 20), now.AddSeconds(-s.OpenedSecondsAgo), now.AddSeconds(-s.LastSeenSecondsAgo),
+                s.ClosedSecondsAgo is >= 0 and <= 86_400 ? now.AddSeconds(-s.ClosedSecondsAgo.Value) : null))
+            .ToList();
+        if (sessions.Count > 0) assistance.AddReported(request.GroupId, sessions);
+
+        return Results.NoContent();
     }
 
     private static async Task<IResult> RefreshAsync(

@@ -44,7 +44,7 @@ public partial class PrivilegeDialog : Window
         ["charges"] = "Charges",
         ["marges"] = "Marges",
         ["amortissement"] = "Amortissement",
-        ["bilan"] = "Bilan",
+        ["bilan"] = "Bilan, Résultat & Grand livre",
         ["programme"] = "Programme",
         [PrivilegeSections.Caisse] = "Caisse",
         [GestionModules.Configuration] = "Configuration & Serveurs",

@@ -176,6 +176,10 @@ builder.Services.AddSingleton(new SecurityEventStore(dataDirectory));
 // Who signed in to an espace through our server (phones away from the shop, phone-only shops): the
 // devices table only knows machines bound at the shop, so the dashboard saw none of these.
 builder.Services.AddSingleton(new Lonnii.Api.Features.Admin.ShopConnectionLog(dataDirectory));
+// Who is working right now (dashboard "Temps réel"), in memory: noted on every espace request.
+builder.Services.AddSingleton(new Lonnii.Api.Features.Admin.ShopPresence(isServer: databaseOptions.IsPostgres));
+// Remote assistance (RustDesk) open at a shop: in memory on a shop's host, also kept on disk on our server.
+builder.Services.AddSingleton(new Lonnii.Api.Features.Admin.AssistanceSessions(databaseOptions.IsPostgres ? dataDirectory : null));
 builder.Services.AddSingleton(new Lonnii.Api.Features.Remote.RemoteSessionTokens(jwtOptions.Secret));
 builder.Services.AddSingleton(new Lonnii.Api.Features.Remote.RemoteCommandStore(dataDirectory));
 builder.Services.AddSingleton(sp => new Lonnii.Api.Features.Remote.ReplicaStore(
@@ -208,6 +212,8 @@ if (!databaseOptions.IsPostgres)
     builder.Services.AddHostedService<Lonnii.Api.Features.Updates.UpdateService>();
     // And renews its espaces' licences every hour, whether or not anyone has the app open.
     builder.Services.AddHostedService<Lonnii.Api.Features.Licensing.LicenceRenewalService>();
+    // And tells our server who is working at the shop right now, for the dashboard's "Temps réel".
+    builder.Services.AddHostedService<Lonnii.Api.Features.Licensing.PresencePushService>();
     // And wakes administrators' phones for new alerts (stock, open tills...), since it has the live data.
     builder.Services.AddHttpClient(Lonnii.Api.Features.Notifications.PushAlertService.HttpClientName,
         client => client.Timeout = TimeSpan.FromSeconds(20));
@@ -337,6 +343,7 @@ app.MapPasswordResetEndpoints();
 app.MapCloudBackupEndpoints();
 app.MapImageEndpoints();
 app.MapDesktopAdminEndpoints();
+app.MapAssistanceEndpoints();
 app.MapUpdateEndpoints();
 app.MapMobileUpdateEndpoints();
 // Installing is a shop computer's business; the licence server never installs anything.

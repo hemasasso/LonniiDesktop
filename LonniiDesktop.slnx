@@ -2,12 +2,9 @@
   <Folder Name="/src/">
     <Project Path="src/Lonnii.Api/Lonnii.Api.csproj" />
     <Project Path="src/Lonnii.Client/Lonnii.Client.csproj" />
-    <Project Path="src/Lonnii.Data/Lonnii.Data.csproj">
-      <Build Solution="Debug|*" Project="false" />
-    </Project>
-    <Project Path="src/Lonnii.Shared/Lonnii.Shared.csproj">
-      <Build Solution="Debug|*" Project="false" />
-    </Project>
+    <Project Path="src/Lonnii.Data/Lonnii.Data.csproj" />
+    <Project Path="src/Lonnii.Shared/Lonnii.Shared.csproj" />
+    <Project Path="src/Lonnii.Updater/Lonnii.Updater.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/Lonnii.Setup/Lonnii.Setup.csproj">

@@ -80,7 +80,78 @@ public sealed record GroupeDto(
     string CurrencyLabel,
     bool CurrencyBefore = false,
     string? PhotoUrl = null,
-    string? Color = null);
+    string? Color = null,
+    string ActivityType = ActivityTypes.Commerce,
+    bool ServicesStock = false,
+    bool ActivityTypeChosen = true)
+{
+    /// <summary>A new espace whose admin has not picked its activity yet: the app asks once.</summary>
+    public bool MustChooseActivity => !ActivityTypeChosen && IsAdminGeneral;
+
+    /// <summary>Services mode without its "Gérer aussi un stock" switch: the stock screens are hidden.</summary>
+    public bool HidesStock => ActivityTypes.HidesStock(ActivityType, ServicesStock);
+}
+
+/// <summary>
+/// What kind of business an espace runs, chosen by the shop itself (first sign-in, then Configuration).
+/// It shapes what the apps show and suggest (menus, Nouvelle Vente, new-product defaults) - never what
+/// a user is allowed to do: privileges stay the only rule, and stock logic stays per product
+/// (<c>vente_libre</c>, <c>vente_mixte</c>). A supermarket with a pharmacy counter therefore still works.
+/// </summary>
+public static class ActivityTypes
+{
+    /// <summary>Ventes régulières (boutique, supermarché...): the app as it always was, and the default.</summary>
+    public const string Commerce = "commerce";
+
+    /// <summary>Services (salon, garage, pressing, atelier...): no Gestion de Stock unless its
+    /// "Gérer aussi un stock" switch is on.</summary>
+    public const string Services = "services";
+
+    /// <summary>Cave (dépôt de boissons): bought by the caisse and resold by the caisse and its
+    /// fractions - ¼, ½, ¾ (the fractions feature) - with Emballages and consigne put forward.</summary>
+    public const string Cave = "cave";
+
+    /// <summary>Débit de boisson (maquis, bar): bought by the caisse (12, 16, 24...), sold by the
+    /// bottle (vente mixte), with Serveurs, Emballages and consigne put forward.</summary>
+    public const string DebitBoisson = "debit_boisson";
+
+    /// <summary>Pharmacie: preparer → cashier (Créer Facture first) by default; stock always on.</summary>
+    public const string Pharmacie = "pharmacie";
+
+    public static readonly IReadOnlyList<string> All = [Commerce, Services, Cave, DebitBoisson, Pharmacie];
+
+    /// <summary>A missing or unknown value is a commerce, which is what every espace was before.</summary>
+    public static string Normalize(string? type)
+    {
+        var t = type?.Trim().ToLowerInvariant();
+        return t is not null && All.Contains(t) ? t : Commerce;
+    }
+
+    public static bool IsKnown(string? type) => type is not null && All.Contains(type.Trim().ToLowerInvariant());
+
+    public static string DisplayName(string? type) => Normalize(type) switch
+    {
+        Services => "Services",
+        Cave => "Cave (vente en caisses)",
+        DebitBoisson => "Débit de boisson (vente à la bouteille)",
+        Pharmacie => "Pharmacie",
+        _ => "Ventes régulières (boutique)",
+    };
+
+    /// <summary>What a services shop calls the person on each sale (the "Serveur" field).</summary>
+    public const string PrestataireLabel = "Prestataire";
+
+    public const string PrestataireLabelPlural = "Prestataires";
+
+    /// <summary>Only a services espace can do without stock, and only while its switch is off.</summary>
+    public static bool HidesStock(string? type, bool servicesStock) =>
+        Normalize(type) == Services && !servicesStock;
+}
+
+/// <param name="ServicesStock">"Gérer aussi un stock" - only read for <see cref="ActivityTypes.Services"/>.</param>
+/// <param name="Password">The admin's own password: required to change a type already chosen (not for the
+/// first choice, made right after signing in).</param>
+public sealed record UpdateActivityTypeRequest(string? ActivityType, bool ServicesStock = false, string? Password = null);
 
 /// <summary>Sets the espace's colour (<c>#RRGGBB</c>); null or empty goes back to the Lonnii blue.</summary>
 public sealed record UpdateGroupeColorRequest(string? Color);
@@ -129,7 +200,9 @@ public sealed record RenameGroupeRequest(string Nom);
 /// <summary>An online shop telling the Lonnii server its current name.</summary>
 /// <param name="Color">The espace colour. Null = left as it is (older hosts never send it);
 /// empty = back to the Lonnii blue.</param>
-public sealed record BackupNameRequest(string Nom, string? Color = null);
+/// <param name="ActivityType">Null: an older host, or not chosen yet - left as it is.</param>
+/// <param name="ServicesStock">Null with <paramref name="ActivityType"/>: left as it is.</param>
+public sealed record BackupNameRequest(string Nom, string? Color = null, string? ActivityType = null, bool? ServicesStock = null);
 
 public sealed record UpdateCurrencyRequest(string CurrencyLabel, bool CurrencyBefore = false);
 
@@ -173,6 +246,12 @@ public static class RemoteCommandTypes
 
     public static bool IsProduct(string type) =>
         type is ProductCreate or ProductUpdate or ProductAdjust or ProductDeactivate;
+
+    /// <summary>Add a product copied from another shop by the Lonnii dashboard ("Dupliquer Stock"):
+    /// <c>Product</c> without category or supplier ids, <c>ImportCategory</c> / <c>ImportSupplier</c>
+    /// found by name in the shop or created, <c>PhotoId</c> optional. Never sent by the apps; applied
+    /// as the shop's owner. Hosts older than this type answer "inconnue" and change nothing.</summary>
+    public const string ProductImport = "product.import";
 
     /// <summary>Add a member, creating their account when it does not exist (<c>Member</c> carries it).</summary>
     public const string MemberAdd = "member.add";
@@ -258,7 +337,9 @@ public sealed record RemoteCommandDto(
     string? Name = null,
     string? Method = null,
     string? Path = null,
-    string? Body = null);
+    string? Body = null,
+    SaveCategoryRequest? ImportCategory = null,
+    SaveSupplierRequest? ImportSupplier = null);
 
 /// <summary>Answer (202) to a change made from afar on any screen: kept for the shop's host,
 /// which replays it when it next connects.</summary>
@@ -428,7 +509,8 @@ public sealed record ProductDto(
     decimal? PrixTroisQuarts = null,
     int FractionOuverte = 0,
     int? EmballageContenance = null,
-    string? EmballageTypeId = null)
+    string? EmballageTypeId = null,
+    string? VenteMixteMode = null)
 {
     public string TypeProduitDisplay => ProductTypes.DisplayName(TypeProduit);
 
@@ -513,7 +595,20 @@ public sealed record SaveProductRequest(
     int? EmballageContenance = null,
     // The interchangeable-emballage group (Stock > Emballages) the crate belongs to:
     // null leaves it, "" takes it out, an id puts it in.
-    string? EmballageTypeId = null);
+    string? EmballageTypeId = null,
+    // Vente mixte at the till: null leaves it, "" = ask each time, "detail" / "gros" (VenteMixteModes).
+    string? VenteMixteMode = null);
+
+/// <summary>How the till sells a vente mixte product (bought by the caisse, sold by the bottle)
+/// when it is clicked. Not set = ask "caisse ou bouteille" each time, as before.</summary>
+public static class VenteMixteModes
+{
+    public const string Detail = "detail";
+    public const string Gros = "gros";
+
+    /// <summary>"detail" or "gros"; anything else (blank, unknown) means ask.</summary>
+    public static string? Normalize(string? mode) => mode is Detail or Gros ? mode : null;
+}
 
 /// <summary>Adjusts stock by a signed amount, recording why.
 /// <paramref name="SupplierId"/>: on a stock entry ("ajout") of a product with a returnable emballage,
@@ -594,7 +689,9 @@ public sealed record SupplierDto(
     decimal MontantDu = 0,
     // Emballages owed to this supplier: full crates received minus empties sent back (Stock > Emballages).
     // Null when none were ever recorded with them.
-    decimal? EmballagesARendre = null);
+    decimal? EmballagesARendre = null,
+    // The supplier's account under 40 Fournisseurs (40101…), for the grand livre.
+    string? CompteNumero = null);
 
 /// <summary>Creates or updates a supplier.</summary>
 public sealed record SaveSupplierRequest(
@@ -920,9 +1017,16 @@ public sealed record ClientDto(
     DateTime? DernierAchat,
     decimal EmballagesDus = 0,
     // Consigne the client paid on emballages and has not had back yet.
-    decimal ConsigneVersee = 0)
+    decimal ConsigneVersee = 0,
+    // The client's account under 41 Clients (41101…), for the grand livre; null for a name
+    // only found on sales (never registered).
+    string? CompteNumero = null)
 {
     public bool IsRegistered => Id is not null;
+
+    /// <summary>The 41100 Clients divers line: sales with no name or a filler such as "N/A" - not a person
+    /// that can be registered or looked up.</summary>
+    public bool IsDivers => Id is null && CompteNumero == Lonnii.Shared.Comptabilite.ClientsDivers.Numero;
 }
 
 /// <summary>Empty packaging a client brings back without buying anything. With
@@ -1753,7 +1857,9 @@ public sealed record ActivationResponse(
     DateTime ActivatedAt,
     string? BackupToken = null,
     string? AdminUsername = null,
-    string? AdminPhone = null);
+    string? AdminPhone = null,
+    string? ActivityType = null,
+    bool ServicesStock = false);
 
 // --- Devices ---
 
@@ -1818,6 +1924,35 @@ public sealed record ShopSignInDto(
 /// <summary>One of the shop's devices as its host last saw it, sent along with a licence check-in.</summary>
 public sealed record DeviceSeenDto(
     string DeviceId, DateTime LastSeenAt, string? AppVersion = null, string? DeviceName = null, string? Platform = null);
+
+/// <summary>
+/// Who is working at the shop right now, sent by its host to our server every minute or so for the
+/// dashboard's "Temps réel". Same credentials as a licence refresh: the espace and one of its machines.
+/// </summary>
+public sealed record PresenceReportRequest(string GroupId, string DeviceId, IReadOnlyList<PresenceUserDto>? People,
+    IReadOnlyList<AssistanceSessionDto>? Assistance = null);
+
+/// <summary>
+/// Remote assistance opened at the shop (RustDesk), as its host reports it: open ones and those closed in
+/// the last minutes, so the dashboard can show a "Connecter" button and keep who/when/how long.
+/// Ages in seconds, like <see cref="PresenceUserDto"/>.
+/// </summary>
+public sealed record AssistanceSessionDto(
+    string SessionId, string? RustDeskId, string? UserId, string? UserEmail, string? UserName, string? DeviceName,
+    string? Platform, int OpenedSecondsAgo, int LastSeenSecondsAgo, int? ClosedSecondsAgo);
+
+/// <summary>
+/// The app saying remote assistance is open on this computer (sent every minute while it is, with
+/// RustDesk's ID once known), or that it was closed. <paramref name="SessionId"/> is chosen by the app
+/// for one opening of RustDesk.
+/// </summary>
+public sealed record AssistanceReportRequest(string SessionId, string? RustDeskId, bool Open);
+
+/// <summary>One person on one device at the shop. Times are ages in seconds, not dates, so a shop
+/// computer with a wrong clock still reports them right.</summary>
+public sealed record PresenceUserDto(
+    string? UserId, string? UserEmail, string? UserName, string? DeviceId, string? DeviceName,
+    string? Platform, string? AppVersion, string? IpAddress, int SinceSecondsAgo, int LastSeenSecondsAgo);
 
 /// <summary>One attempt to get round the licence, as the shop's computer noticed it.</summary>
 /// <param name="Kind">One of SecurityEventKinds.</param>
@@ -2369,9 +2504,43 @@ public sealed record ResultatResponse(
 /// <summary>Whether the Bilan and compte de résultat feed themselves automatically from the
 /// other modules (the default) or are kept entirely by hand, via écriture - see
 /// <c>Lonnii.Data.Entities.ComptabiliteParametres</c>.</summary>
-public sealed record ComptabiliteParametresDto(bool CalculAutomatique);
+/// <param name="GrandLivreParVente">Configuration (user, 2026-11-28): the grand livre shows one line per sale
+/// (true) or one line per day and account (false, the default - readable and printable for a busy shop).</param>
+public sealed record ComptabiliteParametresDto(bool CalculAutomatique, bool GrandLivreParVente = false);
 
-public sealed record SaveComptabiliteParametresRequest(bool CalculAutomatique);
+/// <param name="GrandLivreParVente">Null keeps the stored choice (older clients send only CalculAutomatique).</param>
+public sealed record SaveComptabiliteParametresRequest(bool CalculAutomatique, bool? GrandLivreParVente = null);
+
+/// <summary>One movement of an account in the grand livre. <see cref="Solde"/> is the running balance after
+/// it, débit minus crédit (positive = débiteur).</summary>
+public sealed record GrandLivreLigneDto(
+    DateOnly Date, string? Piece, string Libelle, decimal Debit, decimal Credit, decimal Solde,
+    // N° d'écriture of a hand-entered line - both halves of a double entry carry the same one.
+    int? Numero = null);
+
+/// <summary>One account of the grand livre over the period: balance brought forward, its movements, totals.</summary>
+/// <param name="Table">"bilan" or "resultat" - a résultat account starts each exercice from zero.</param>
+/// <param name="Tiers">41 Clients (and later 40 Fournisseurs): the same movements split per client,
+/// one per sale and payment whatever the account's own grouping. Null for every other account.</param>
+public sealed record GrandLivreCompteDto(
+    string Numero, string Libelle, string Table,
+    decimal SoldeOuverture, decimal TotalDebit, decimal TotalCredit, decimal SoldeCloture,
+    IReadOnlyList<GrandLivreLigneDto> Lignes,
+    IReadOnlyList<GrandLivreTiersDto>? Tiers = null);
+
+/// <summary>One client (or supplier) inside its account: its own sub-account number, balance brought
+/// forward, movements and totals. <paramref name="Numero"/> is null for a client never registered.</summary>
+public sealed record GrandLivreTiersDto(
+    string? Numero, string Nom,
+    decimal SoldeOuverture, decimal TotalDebit, decimal TotalCredit, decimal SoldeCloture,
+    IReadOnlyList<GrandLivreLigneDto> Lignes);
+
+/// <summary>Response of <c>GET /api/bilan/grand-livre</c>.</summary>
+/// <param name="ParVente">Sales shown one per line (Configuration), else one line per day and account.</param>
+/// <param name="CalculAutomatique">Off: only the écritures entered by hand appear (as in the Bilan).</param>
+public sealed record GrandLivreResponse(
+    DateOnly Du, DateOnly Au, bool ParVente, bool CalculAutomatique,
+    IReadOnlyList<GrandLivreCompteDto> Comptes, decimal TotalDebit, decimal TotalCredit);
 
 /// <summary>Response of <c>GET /api/bilan/comptes</c> - the chart of accounts, without
 /// balances.</summary>
@@ -2402,7 +2571,19 @@ public sealed record BilanEcritureDto(
     string? Reference,
     string? Notes,
     string? CreatedByName,
-    string TableType = TablesCompte.Bilan);
+    string TableType = TablesCompte.Bilan,
+    // Optional client / supplier on 41 / 40: "client" or "fournisseur", the id ("divers" = 41100 / 40100),
+    // and how to show it ("41101 · Awa").
+    string? TiersType = null,
+    string? TiersId = null,
+    string? TiersLabel = null,
+    // Double entry: the compte de contrepartie, which took the same amount the other way
+    // (null = an écriture on one account only), and the N° d'écriture both lines share.
+    int? ContrepartieCompteId = null,
+    string? ContrepartieTableType = null,
+    string? ContrepartieNumero = null,
+    string? ContrepartieLibelle = null,
+    int Numero = 0);
 
 /// <summary>Creates or edits an écriture. Exactly one of debit and credit is expected to be
 /// non-zero, though the server only requires that they are not both zero - as the source.
@@ -2418,7 +2599,15 @@ public sealed record SaveBilanEcritureRequest(
     decimal MontantCredit,
     string? Reference = null,
     string? Notes = null,
-    string TableType = TablesCompte.Bilan);
+    string TableType = TablesCompte.Bilan,
+    // Optional, only on 41 Clients ("client") or 40 Fournisseurs ("fournisseur"); TiersId "divers" = 41100 / 40100.
+    string? TiersType = null,
+    string? TiersId = null,
+    // Optional compte de contrepartie (user, 2026-12-01): the same amount is written on it the other
+    // way (débit <-> crédit), so the entry balances. The client / supplier goes on whichever of the
+    // two accounts is 41 Clients or 40 Fournisseurs.
+    int? ContrepartieCompteId = null,
+    string? ContrepartieTableType = null);
 
 /// <summary>Sets the stock value at 1 January of <paramref name="Annee"/>.</summary>
 public sealed record StockSnapshotRequest(int Annee, decimal StockValueDebut);

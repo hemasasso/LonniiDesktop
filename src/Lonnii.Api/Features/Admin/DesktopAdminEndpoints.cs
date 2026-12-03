@@ -20,7 +20,7 @@ namespace Lonnii.Api.Features.Admin;
 /// that has bound a machine, reached the licence server, or registered itself from the desktop app.
 /// </para>
 /// </summary>
-public static class DesktopAdminEndpoints
+public static partial class DesktopAdminEndpoints
 {
     public const string ViewPermission = "desktop.view";
     public const string ManageDevicesPermission = "desktop.devices.manage";
@@ -61,6 +61,14 @@ public static class DesktopAdminEndpoints
         group.MapGet("/shops/{id}/activity", ShopActivityAsync).RequireDashboardPermission(ViewPermission);
         // Every sign-in through our server, all shops, newest first.
         group.MapGet("/connections", ConnectionsAsync).RequireDashboardPermission(ViewPermission);
+        // Who is working in which shop right now ("Temps réel").
+        group.MapGet("/realtime", DesktopRealtimeEndpoint.GetAsync).RequireDashboardPermission(ViewPermission);
+        // Copies one shop's catalogue into another ("Dupliquer Stock"): owner and super admins.
+        group.MapDesktopStockDuplication();
+        // Growth, activity, versions, revenue and what needs a look, all shops ("Analytiques").
+        group.MapGet("/analytics", AnalyticsAsync).RequireDashboardPermission(ViewPermission);
+        // Every shop's contracts ("Abonnements"): read with desktop.view, changed by owner and super admins.
+        group.MapDesktopSubscriptions();
 
         group.MapDelete("/shops/{id}/devices/{deviceId}", RevokeDeviceAsync)
             .RequireDashboardPermission(ManageDevicesPermission);
@@ -82,7 +90,6 @@ public static class DesktopAdminEndpoints
 
         // Gestion is what turns Programme-only into the full product: owner and super admins.
         group.MapPut("/shops/{id}/gestion", SetGestionAccessAsync).RequireDashboardSuperAdmin();
-
         // A false alarm, or the shop was called: its attempts so far leave the attention list.
         group.MapPost("/shops/{id}/security/acknowledge", AcknowledgeSecurityAsync).RequireDashboardSuperAdmin();
 
@@ -229,7 +236,9 @@ public static class DesktopAdminEndpoints
             OpenSecurity.Count,
             OpenSecurity.Count > 0 ? OpenSecurity.Max(e => e.ReceivedAt) : null,
             ConnectionsThisWeek,
-            LastConnectionAt);
+            LastConnectionAt,
+            ActivityTypes.Normalize(Groupe.DesktopActivityType),
+            Groupe.DesktopServicesStock);
     }
 
     private static int SeverityRank(string severity) => severity switch
@@ -837,6 +846,7 @@ public static class DesktopAdminEndpoints
         return Results.Ok(new { gestionAccess = groupe.DesktopGestionAccess });
     }
 
+
     /// <summary>
     /// Makes a shop phone-only (our server is its host) or gives it back to computers. Turning it on
     /// puts the shop online and retires its bound machines: a computer kept working would hold its own
@@ -1056,7 +1066,9 @@ public sealed record ShopSummaryDto(
     int SecurityEvents = 0,
     DateTime? LastSecurityEventAt = null,
     int RemoteConnections7d = 0,
-    DateTime? LastRemoteConnectionAt = null);
+    DateTime? LastRemoteConnectionAt = null,
+    string ActivityType = ActivityTypes.Commerce,
+    bool ServicesStock = false);
 
 /// <summary>One attempt to get round the licence, for a shop's page in the dashboard.</summary>
 /// <param name="At">When the shop's computer noticed it, by its own clock.</param>

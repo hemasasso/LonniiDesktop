@@ -61,6 +61,10 @@ public class Supplier
     /// ledger: an admin adjusts it directly (up when buying on credit, down when paying it off).</summary>
     public decimal MontantDu { get; set; }
 
+    /// <summary>The supplier's own account under 40 Fournisseurs: 40101, 40102… Given once, in
+    /// creation order, and never changed (ComptesAuxiliaires).</summary>
+    public string? CompteNumero { get; set; }
+
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
@@ -129,6 +133,11 @@ public class Product
     /// <summary>Price for one base/detail unit. <see cref="Price"/> above is then the price for
     /// one <see cref="UniteVente"/> (bulk) unit. Set only when <see cref="VenteMixte"/>.</summary>
     public decimal? PrixVenteDetail { get; set; }
+
+    /// <summary>How the till sells a <see cref="VenteMixte"/> product when it is clicked: null asks
+    /// "caisse ou bouteille" each time (as before), "detail" adds one base unit (a bottle), "gros"
+    /// one bulk unit (a caisse). Desktop-only column (037_vente_mixte_mode.sql).</summary>
+    public string? VenteMixteMode { get; set; }
 
     /// <summary>Effort de guerre (Burkina Faso): a fixed amount added for each unit sold,
     /// printed under the TVA. Null or 0 = none. Desktop-only column (030_invoice_extras.sql).</summary>

@@ -87,7 +87,8 @@
             <StackPanel x:Name="ServeurPanel" Visibility="Collapsed" Margin="0,12,0,0">
                 <TextBlock x:Name="ServeurLabel" Text="Serveur" Style="{StaticResource FieldLabel}" />
                 <ComboBox x:Name="ServeurCombo" Margin="0,4,0,0" DisplayMemberPath="Nom"
-                          IsTextSearchEnabled="True" TextSearch.TextPath="Nom" />
+                          IsTextSearchEnabled="True" TextSearch.TextPath="Nom"
+                          xmlns:common="clr-namespace:Lonnii.Client.Common" common:ComboSearch.IsEnabled="True" />
             </StackPanel>
         </StackPanel>
 

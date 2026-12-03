@@ -26,6 +26,7 @@ public partial class BilanView : UserControl
     private readonly bool _canManageComptes;
     private readonly bool _canExport;
     private readonly bool _canEditResultat;
+    private readonly bool _canViewGrandLivre;
 
     private const string ModuleKey = "bilan";
 
@@ -37,6 +38,18 @@ public partial class BilanView : UserControl
     private ResultatResponse? _resultat;
     private BilanComptesResponse? _comptes;
     private List<BilanEcritureDto> _ecritures = [];
+    private GrandLivreResponse? _grandLivre;
+    private bool _grandLivreFiltersReady;
+
+    /// <summary>One row of the flattened grand livre grid: an account header, its balance brought forward,
+    /// a movement, or its total (Kind drives the row style).</summary>
+    /// <param name="TiersKey">On a client row of 41: what a click opens or closes.</param>
+    /// <param name="Numero">N° d'écriture of a hand-entered line (both halves of a double entry share it).</param>
+    private sealed record GrandLivreRow(string Kind, string Date, string Piece, string Libelle, string Debit, string Credit, string Solde,
+        string? TiersKey = null, string Numero = "");
+
+    /// <summary>The clients opened in the grand livre's 41 detail (account number + name).</summary>
+    private readonly HashSet<string> _grandLivreOuverts = [];
 
     /// <summary>True (the default) until the group turns it off in Paramètres - see
     /// ComptabiliteParametres. Refreshed from <see cref="ResultatResponse.CalculAutomatique"/>
@@ -51,9 +64,12 @@ public partial class BilanView : UserControl
 
     private sealed record EcritureRow(BilanEcritureDto Ecriture, Visibility CanEdit, Visibility CanDelete)
     {
+        public string Numero => Ecriture.Numero > 0 ? Ecriture.Numero.ToString() : string.Empty;
         public string Date => Ecriture.DateEcriture.ToString("dd/MM/yyyy");
         public string Compte => $"{Ecriture.NumeroCompte} — {Ecriture.CompteLibelle}";
+        public string Contrepartie => Ecriture.ContrepartieNumero is { } n ? $"{n} — {Ecriture.ContrepartieLibelle}" : "—";
         public string Libelle => Ecriture.Libelle;
+        public string Tiers => Ecriture.TiersLabel ?? string.Empty;
         public string Debit => Ecriture.MontantDebit > 0 ? Money.FormatPlain(Ecriture.MontantDebit) : "—";
         public string Credit => Ecriture.MontantCredit > 0 ? Money.FormatPlain(Ecriture.MontantCredit) : "—";
         public string Reference => Ecriture.Reference ?? "—";
@@ -80,11 +96,14 @@ public partial class BilanView : UserControl
         _canManageComptes = _session.Can(Priv.Gestion.ManageBilanComptes);
         _canExport = _session.Can(Priv.Gestion.ExportBilan);
         _canEditResultat = _session.Can(Priv.Gestion.EditResultatDonnees);
+        _canViewGrandLivre = _session.Can(Priv.Gestion.ViewGrandLivre);
         InitializeComponent();
+        GrandLivreTabButton.Visibility = _canViewGrandLivre ? Visibility.Visible : Visibility.Collapsed;
 
-        SubtitleText.Text = $"{_session.Groupe?.Nom} — bilan de l'entreprise et compte de résultat";
-        AddEcritureButton.Visibility = _canAddEcriture ? Visibility.Visible : Visibility.Collapsed;
-        AddCompteButton.Visibility = _canManageComptes ? Visibility.Visible : Visibility.Collapsed;
+        TitleText.Text = _canViewGrandLivre ? "Bilan, Résultat & Grand livre" : "Bilan & Résultat";
+        SubtitleText.Text = _canViewGrandLivre
+            ? $"{_session.Groupe?.Nom} — bilan, compte de résultat et grand livre"
+            : $"{_session.Groupe?.Nom} — bilan de l'entreprise et compte de résultat";
         ExportButton.Visibility = _canExport ? Visibility.Visible : Visibility.Collapsed;
         ResultatTabButton.Visibility = _canViewResultat ? Visibility.Visible : Visibility.Collapsed;
 
@@ -102,6 +121,7 @@ public partial class BilanView : UserControl
 
             var saved = UiState.For(_session).Tabs.GetValueOrDefault(ModuleKey);
             var initial = saved is "bilan" or "ecritures" or "comptes" || (saved == "resultat" && _canViewResultat)
+                          || (saved == "grandlivre" && _canViewGrandLivre)
                 ? saved : "bilan";
             await SetActiveTabAsync(initial);
         };
@@ -142,16 +162,23 @@ public partial class BilanView : UserControl
         Apply(ResultatTabButton, _activeTab == "resultat");
         Apply(EcrituresTabButton, _activeTab == "ecritures");
         Apply(ComptesTabButton, _activeTab == "comptes");
+        Apply(GrandLivreTabButton, _activeTab == "grandlivre");
 
         BilanPanel.Visibility = _activeTab == "bilan" ? Visibility.Visible : Visibility.Collapsed;
         ResultatPanel.Visibility = _activeTab == "resultat" ? Visibility.Visible : Visibility.Collapsed;
         EcrituresPanel.Visibility = _activeTab == "ecritures" ? Visibility.Visible : Visibility.Collapsed;
         ComptesPanel.Visibility = _activeTab == "comptes" ? Visibility.Visible : Visibility.Collapsed;
+        GrandLivrePanel.Visibility = _activeTab == "grandlivre" ? Visibility.Visible : Visibility.Collapsed;
 
         StatusBadge.Visibility = _activeTab is "bilan" or "resultat" ? Visibility.Visible : Visibility.Hidden;
+        // Each "+" button only on the tab it adds to, so it is clear what it creates:
+        // an écriture in Écritures, a compte in Plan comptable.
+        AddEcritureButton.Visibility = _canAddEcriture && _activeTab == "ecritures" ? Visibility.Visible : Visibility.Collapsed;
+        AddCompteButton.Visibility = _canManageComptes && _activeTab == "comptes" ? Visibility.Visible : Visibility.Collapsed;
         // Print only makes sense for the two statements meant to be handed to someone else
         // (the owner, an accountant) - Écritures and Plan comptable stay CSV-export-only.
-        PrintButton.Visibility = _canExport && _activeTab is "bilan" or "resultat"
+        // The grand livre prints for whoever may open it: printing is what it is for.
+        PrintButton.Visibility = (_canExport && _activeTab is "bilan" or "resultat") || _activeTab == "grandlivre"
             ? Visibility.Visible : Visibility.Collapsed;
         UpdateStatusBadge();
     }
@@ -172,6 +199,7 @@ public partial class BilanView : UserControl
         if (!_ready) return;
 
         UpdateStatusBadge();
+        if (_activeTab == "grandlivre") ResetGrandLivrePeriod();
         await LoadActiveTabAsync();
     }
 
@@ -200,6 +228,9 @@ public partial class BilanView : UserControl
                 case "comptes":
                     _comptes = await _session.Api.GetBilanComptesAsync();
                     break;
+                case "grandlivre":
+                    await LoadGrandLivreAsync();
+                    break;
             }
 
             RenderActiveTab();
@@ -219,6 +250,7 @@ public partial class BilanView : UserControl
             case "resultat" when _resultat is not null: RenderResultat(_resultat); break;
             case "ecritures": RenderEcritures(); break;
             case "comptes" when _comptes is not null: RenderComptes(_comptes); break;
+            case "grandlivre" when _grandLivre is not null: RenderGrandLivre(_grandLivre); break;
         }
     }
 
@@ -648,7 +680,7 @@ public partial class BilanView : UserControl
         }
 
         var preselect = _activeTab == "ecritures" ? EcritureCompteFilter.SelectedItem as Choice : null;
-        var dialog = new BilanEcritureDialog(_comptes!, _calculAutomatique, null, preselect?.Id, preselect?.TableType)
+        var dialog = new BilanEcritureDialog(_comptes!, _calculAutomatique, null, preselect?.Id, preselect?.TableType, _session.Api)
             { Owner = Owner };
         if (dialog.ShowDialog() != true || dialog.Result is not { } request) return;
 
@@ -676,7 +708,7 @@ public partial class BilanView : UserControl
     private async Task EditEcritureAsync(BilanEcritureDto ecriture)
     {
         await EnsureComptesAsync();
-        var dialog = new BilanEcritureDialog(_comptes!, _calculAutomatique, ecriture) { Owner = Owner };
+        var dialog = new BilanEcritureDialog(_comptes!, _calculAutomatique, ecriture, api: _session.Api) { Owner = Owner };
         if (dialog.ShowDialog() != true || dialog.Result is not { } request) return;
 
         try
@@ -786,6 +818,14 @@ public partial class BilanView : UserControl
     private void Print_Click(object sender, RoutedEventArgs e)
     {
         var company = _session.Groupe?.Nom ?? "Lonnii";
+        if (_activeTab == "grandlivre")
+        {
+            if (_grandLivre is null) return;
+            BilanDocument.Print(BilanDocument.BuildGrandLivre(_grandLivre, company),
+                $"Grand livre {_grandLivre.Du:dd-MM-yyyy} au {_grandLivre.Au:dd-MM-yyyy}", footer: $"{company} - Grand livre");
+            return;
+        }
+
         var document = _activeTab switch
         {
             "bilan" when _bilan is not null => BilanDocument.BuildBilan(_bilan, company),
@@ -798,6 +838,132 @@ public partial class BilanView : UserControl
         BilanDocument.Print(document, $"{title} {_annee}");
     }
 
+    // --- Grand livre ---
+
+    /// <summary>The exercice chosen above: 1 January to 31 December, or to today for the year in progress.</summary>
+    private void ResetGrandLivrePeriod()
+    {
+        _grandLivreFiltersReady = false;
+        var today = DateTime.Today;
+        GrandLivreDu.SelectedDate = new DateTime(_annee, 1, 1);
+        GrandLivreAu.SelectedDate = _annee == today.Year ? today : new DateTime(_annee, 12, 31);
+        _grandLivreFiltersReady = true;
+    }
+
+    private async Task LoadGrandLivreAsync()
+    {
+        if (GrandLivreDu.SelectedDate is null || GrandLivreAu.SelectedDate is null) ResetGrandLivrePeriod();
+
+        // The account list: every account of the plan, by number.
+        if (GrandLivreCompteFilter.ItemsSource is null)
+        {
+            var comptes = await _session.Api.GetBilanComptesAsync();
+            _grandLivreFiltersReady = false;
+            var choices = new[] { "Tous les comptes" }
+                .Concat(comptes.BilanComptes.Concat(comptes.ResultatComptes)
+                    .OrderBy(c => c.NumeroCompte, StringComparer.Ordinal)
+                    .Select(c => $"{c.NumeroCompte} — {c.Libelle}"))
+                .ToList();
+            GrandLivreCompteFilter.ItemsSource = choices;
+            GrandLivreCompteFilter.SelectedIndex = 0;
+            _grandLivreFiltersReady = true;
+        }
+
+        var du = DateOnly.FromDateTime(GrandLivreDu.SelectedDate!.Value);
+        var au = DateOnly.FromDateTime(GrandLivreAu.SelectedDate!.Value);
+        var compte = GrandLivreCompteFilter.SelectedIndex > 0
+            ? (GrandLivreCompteFilter.SelectedItem as string)?.Split(' ')[0]
+            : null;
+        _grandLivre = await _session.Api.GetGrandLivreAsync(du, au, compte);
+    }
+
+    private async void GrandLivreFilter_Changed(object sender, EventArgs e)
+    {
+        if (!_ready || !_grandLivreFiltersReady || _activeTab != "grandlivre") return;
+        if (GrandLivreDu.SelectedDate is null || GrandLivreAu.SelectedDate is null) return;
+        await LoadActiveTabAsync();
+    }
+
+    /// <summary>A click on a client of 41 opens or closes their movements, keeping the row in view.</summary>
+    private void GrandLivreGrid_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (_grandLivre is null) return;
+        var source = e.OriginalSource as DependencyObject;
+        while (source is not null and not DataGridRow) source = VisualTreeHelper.GetParent(source);
+        if (source is not DataGridRow { Item: GrandLivreRow { Kind: "tiers", TiersKey: { } key } row }) return;
+
+        if (!_grandLivreOuverts.Remove(key)) _grandLivreOuverts.Add(key);
+        RenderGrandLivre(_grandLivre);
+        var same = ((IEnumerable<GrandLivreRow>)GrandLivreGrid.ItemsSource).FirstOrDefault(r => r.TiersKey == key);
+        if (same is not null) GrandLivreGrid.ScrollIntoView(same);
+    }
+
+    private void RenderGrandLivre(GrandLivreResponse g)
+    {
+        var rows = new List<GrandLivreRow>();
+        foreach (var c in g.Comptes)
+        {
+            rows.Add(new GrandLivreRow("compte", string.Empty, c.Numero, c.Libelle, string.Empty, string.Empty, string.Empty));
+            rows.Add(new GrandLivreRow("report", g.Du.ToString("dd/MM/yyyy"), string.Empty,
+                c.Table == TablesCompte.Resultat ? "Solde reporté (depuis le 1er janvier)" : "Solde reporté",
+                string.Empty, string.Empty, BilanDocument.GrandLivreSolde(c.SoldeOuverture)));
+            rows.AddRange(c.Lignes.Select(l => new GrandLivreRow("ligne", l.Date.ToString("dd/MM/yyyy"), l.Piece ?? string.Empty,
+                l.Libelle, l.Debit > 0 ? Money.FormatPlain(l.Debit) : string.Empty,
+                l.Credit > 0 ? Money.FormatPlain(l.Credit) : string.Empty, BilanDocument.GrandLivreSolde(l.Solde),
+                Numero: l.Numero?.ToString() ?? string.Empty)));
+            rows.Add(new GrandLivreRow("total", string.Empty, string.Empty, $"Totaux {c.Numero}",
+                Money.FormatPlain(c.TotalDebit), Money.FormatPlain(c.TotalCredit), BilanDocument.GrandLivreSolde(c.SoldeCloture)));
+
+            // 41 Clients: one line per client with their totals; a click opens their sales and payments.
+            if (c.Tiers is not { Count: > 0 } tiers) continue;
+            rows.Add(new GrandLivreRow("tiersentete", string.Empty, string.Empty, $"Détail par client ({tiers.Count})",
+                string.Empty, string.Empty, string.Empty));
+            foreach (var t in tiers)
+            {
+                var key = $"{c.Numero}|{t.Numero}|{t.Nom}";
+                var ouvert = _grandLivreOuverts.Contains(key);
+                rows.Add(new GrandLivreRow("tiers", string.Empty, t.Numero ?? string.Empty, $"{(ouvert ? "▾" : "▸")}  {t.Nom}",
+                    Money.FormatPlain(t.TotalDebit), Money.FormatPlain(t.TotalCredit), BilanDocument.GrandLivreSolde(t.SoldeCloture), key));
+                if (!ouvert) continue;
+                if (t.SoldeOuverture != 0)
+                    rows.Add(new GrandLivreRow("tiersligne", g.Du.ToString("dd/MM/yyyy"), string.Empty, "        Solde reporté",
+                        string.Empty, string.Empty, BilanDocument.GrandLivreSolde(t.SoldeOuverture)));
+                rows.AddRange(t.Lignes.Select(l => new GrandLivreRow("tiersligne", l.Date.ToString("dd/MM/yyyy"), l.Piece ?? string.Empty,
+                    $"        {l.Libelle}", l.Debit > 0 ? Money.FormatPlain(l.Debit) : string.Empty,
+                    l.Credit > 0 ? Money.FormatPlain(l.Credit) : string.Empty, BilanDocument.GrandLivreSolde(l.Solde),
+                    Numero: l.Numero?.ToString() ?? string.Empty)));
+            }
+        }
+
+        // Totaux of the whole grand livre (user, 2026-12-01): solde 0 = débit and crédit balance.
+        if (g.Comptes.Count > 0)
+            rows.Add(new GrandLivreRow("totalgeneral", string.Empty, string.Empty, BilanDocument.GrandLivreTotauxLibelle(g),
+                Money.FormatPlain(g.TotalDebit), Money.FormatPlain(g.TotalCredit), BilanDocument.GrandLivreSolde(g.TotalDebit - g.TotalCredit)));
+
+        GrandLivreGrid.ItemsSource = rows;
+        GrandLivreEmptyPanel.Visibility = g.Comptes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        GrandLivreModeText.Text = g.CalculAutomatique
+            ? (g.ParVente ? "Ventes : une par ligne" : "Ventes : regroupées par jour") + " (Configuration)"
+            : "Écritures saisies seulement (calcul automatique désactivé)";
+        GrandLivreTotalText.Text = $"{g.Comptes.Count} compte(s) - débit {Money.FormatPlain(g.TotalDebit)} - crédit {Money.FormatPlain(g.TotalCredit)}"
+                                   + (g.TotalDebit == g.TotalCredit ? " - équilibré" : $" - écart {Money.FormatPlain(Math.Abs(g.TotalDebit - g.TotalCredit))}");
+    }
+
+    private static string GrandLivreCsv(GrandLivreResponse g)
+    {
+        static string Q(string? v) => "\"" + (v ?? string.Empty).Replace("\"", "\"\"") + "\"";
+        static string N(decimal v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        var sb = new System.Text.StringBuilder("Compte;Libellé compte;N°;Date;Pièce;Libellé;Débit;Crédit;Solde\n");
+        foreach (var c in g.Comptes)
+        {
+            sb.Append($"{Q(c.Numero)};{Q(c.Libelle)};;{g.Du:dd/MM/yyyy};;{Q("Solde reporté")};;;{N(c.SoldeOuverture)}\n");
+            foreach (var l in c.Lignes)
+                sb.Append($"{Q(c.Numero)};{Q(c.Libelle)};{l.Numero};{l.Date:dd/MM/yyyy};{Q(l.Piece)};{Q(l.Libelle)};{N(l.Debit)};{N(l.Credit)};{N(l.Solde)}\n");
+        }
+        sb.Append($";;;;;{Q("Totaux du grand livre")};{N(g.TotalDebit)};{N(g.TotalCredit)};{N(g.TotalDebit - g.TotalCredit)}\n");
+        return sb.ToString();
+    }
+
     // --- Export ---
 
     private async void Export_Click(object sender, RoutedEventArgs e)
@@ -808,6 +974,7 @@ public partial class BilanView : UserControl
             "resultat" when _resultat is not null => ($"resultat_{_annee}", ResultatCsv(_resultat)),
             "ecritures" => ("ecritures", EcrituresCsv()),
             "comptes" when _comptes is not null => ("plan_comptable", ComptesCsv(_comptes)),
+            "grandlivre" when _grandLivre is not null => ($"grand_livre_{_grandLivre.Du:yyyyMMdd}_{_grandLivre.Au:yyyyMMdd}", GrandLivreCsv(_grandLivre)),
             _ => (null, null),
         };
         if (name is null || content is null) return;

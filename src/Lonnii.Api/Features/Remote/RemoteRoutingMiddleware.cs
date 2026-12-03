@@ -48,6 +48,8 @@ public sealed class RemoteRoutingMiddleware(RequestDelegate next)
     private static readonly string[] NeverReplayed =
     [
         "/api/parametres/cloud-backup", "/api/parametres/espace", "/api/groupe/session",
+        // Needs the admin's password, which a queued request would keep as typed: done at the shop.
+        "/api/groupe/activity",
     ];
 
     public static bool IsReplayable(string method, string path)

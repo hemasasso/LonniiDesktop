@@ -147,6 +147,18 @@ public class BilanEcriture
     public string? Reference { get; set; }
     public string? Notes { get; set; }
 
+    /// <summary>On 41 Clients / 40 Fournisseurs, optionally who it is for: "client" or "fournisseur"
+    /// (Lonnii.Shared.Comptabilite.TiersTypes), with <see cref="TiersId"/> the client's or supplier's
+    /// id, or "divers" for 41100 / 40100. Null: the account as a whole.</summary>
+    public string? TiersType { get; set; }
+    public string? TiersId { get; set; }
+
+    /// <summary>Set on the second half of a double entry (user, 2026-12-01): the id of the écriture
+    /// it balances - same date, libellé and amount, on the compte de contrepartie, débit and crédit
+    /// swapped. Both rows are written, edited and deleted together; the pair shares the first one's
+    /// id as its N° d'écriture in the grand livre. Null: an écriture of its own (or the first half).</summary>
+    public int? ContrepartieDeId { get; set; }
+
     public string CreatedBy { get; set; } = string.Empty;
     public DateTime? CreatedAt { get; set; } = DateTime.UtcNow;
 }
@@ -196,6 +208,11 @@ public class ComptabiliteParametres
 {
     public string GroupId { get; set; } = string.Empty;
     public bool CalculAutomatique { get; set; } = true;
+
+    /// <summary>Configuration: the grand livre shows one line per sale, or (false, the default) one line per
+    /// day and account. db/postgres/038_grand_livre.sql.</summary>
+    public bool GrandLivreParVente { get; set; }
+
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 

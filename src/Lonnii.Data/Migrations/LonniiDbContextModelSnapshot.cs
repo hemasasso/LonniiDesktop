@@ -164,6 +164,10 @@ namespace Lonnii.Data.Migrations
                         .HasColumnType("INTEGER")
                         .HasColumnName("compte_id");
 
+                    b.Property<int?>("ContrepartieDeId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("contrepartie_de_id");
+
                     b.Property<DateTime?>("CreatedAt")
                         .HasColumnType("TEXT")
                         .HasColumnName("created_at");
@@ -208,9 +212,21 @@ namespace Lonnii.Data.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("table_type");
 
+                    b.Property<string>("TiersId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("tiers_id");
+
+                    b.Property<string>("TiersType")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("tiers_type");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CompteId");
+
+                    b.HasIndex("ContrepartieDeId");
 
                     b.HasIndex("DateEcriture");
 
@@ -637,6 +653,11 @@ namespace Lonnii.Data.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("address");
 
+                    b.Property<string>("CompteNumero")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("compte_numero");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT")
                         .HasColumnName("created_at");
@@ -734,6 +755,10 @@ namespace Lonnii.Data.Migrations
                     b.Property<bool>("CalculAutomatique")
                         .HasColumnType("INTEGER")
                         .HasColumnName("calcul_automatique");
+
+                    b.Property<bool>("GrandLivreParVente")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("grand_livre_par_vente");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("TEXT")
@@ -1336,9 +1361,18 @@ namespace Lonnii.Data.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("currency_label");
 
+                    b.Property<string>("DesktopActivityType")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("desktop_activity_type");
+
                     b.Property<bool>("DesktopGestionAccess")
                         .HasColumnType("INTEGER")
                         .HasColumnName("desktop_gestion_access");
+
+                    b.Property<bool>("DesktopServicesStock")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("desktop_services_stock");
 
                     b.Property<bool>("GestionAccess")
                         .HasColumnType("INTEGER")
@@ -2308,6 +2342,11 @@ namespace Lonnii.Data.Migrations
                         .HasColumnType("INTEGER")
                         .HasColumnName("allow_mixed_sales");
 
+                    b.Property<string>("VenteMixteMode")
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("vente_mixte_mode");
+
                     b.Property<long?>("Weight")
                         .HasColumnType("INTEGER")
                         .HasColumnName("weight");
@@ -2892,6 +2931,11 @@ namespace Lonnii.Data.Migrations
                     b.Property<string>("City")
                         .HasColumnType("TEXT")
                         .HasColumnName("city");
+
+                    b.Property<string>("CompteNumero")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("compte_numero");
 
                     b.Property<string>("ContactPerson")
                         .HasColumnType("TEXT")

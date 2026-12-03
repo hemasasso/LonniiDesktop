@@ -87,11 +87,11 @@
                         <ColumnDefinition Width="16" />
                         <ColumnDefinition Width="190" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                        <TextBlock Text="Nom du produit *" Style="{StaticResource FieldLabel}" />
+                    <StackPanel x:Name="NamePanel" Grid.Column="0">
+                        <TextBlock x:Name="NameLabel" Text="Nom du produit *" Style="{StaticResource FieldLabel}" />
                         <TextBox x:Name="NameBox" />
                     </StackPanel>
-                    <StackPanel Grid.Column="2">
+                    <StackPanel x:Name="TypePanel" Grid.Column="2">
                         <TextBlock Text="Type" Style="{StaticResource FieldLabel}" />
                         <ComboBox x:Name="TypeBox" SelectionChanged="Type_Changed"
                                   ToolTip="Marchandises et produits finis apparaissent dans Ventes ; le type décide aussi du compte de stock au Bilan" />
@@ -108,12 +108,12 @@
                              VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" />
                 </StackPanel>
 
-                <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,12,0,0">
+                <StackPanel x:Name="SkuPanel" Grid.Row="2" Grid.Column="0" Margin="0,12,0,0">
                     <TextBlock Text="SKU" Style="{StaticResource FieldLabel}" />
                     <TextBox x:Name="SkuBox" ToolTip="Référence interne, unique dans l'espace" />
                 </StackPanel>
 
-                <StackPanel Grid.Row="2" Grid.Column="2" Margin="0,12,0,0">
+                <StackPanel x:Name="BarcodePanel" Grid.Row="2" Grid.Column="2" Margin="0,12,0,0">
                     <TextBlock Text="Code-barres" Style="{StaticResource FieldLabel}" />
                     <TextBox x:Name="BarcodeBox" />
                 </StackPanel>
@@ -129,7 +129,7 @@
                     </ComboBox>
                 </StackPanel>
 
-                <StackPanel Grid.Row="3" Grid.Column="2" Margin="0,12,0,0">
+                <StackPanel x:Name="LocationPanel" Grid.Row="3" Grid.Column="2" Margin="0,12,0,0">
                     <TextBlock Text="Emplacement" Style="{StaticResource FieldLabel}" />
                     <TextBox x:Name="LocationBox" />
                 </StackPanel>
@@ -144,7 +144,7 @@
 
                 <!-- A product sold without stock tracking (e.g. a service) always has an
                      unlimited quantity - there is no separate choice to make about it. -->
-                <StackPanel Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,10,0,0">
+                <StackPanel x:Name="VenteLibrePanel" Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,10,0,0">
                     <CheckBox x:Name="VenteLibreCheck" Content="Vente Libre (sans suivi de stock - ex: services)"
                               Checked="VenteLibre_Changed" Unchecked="VenteLibre_Changed" />
                     <TextBlock x:Name="VenteLibreHint" Margin="20,4,0,0" FontSize="12"
@@ -152,12 +152,12 @@
                                Text="ℹ Quantité illimitée - aucun suivi de stock pour ce produit." />
                 </StackPanel>
 
-                <StackPanel Grid.Row="6" Grid.Column="0" Margin="0,12,0,0">
-                    <TextBlock Text="Prix d'achat" Style="{StaticResource FieldLabel}" />
+                <StackPanel x:Name="CostPanel" Grid.Row="6" Grid.Column="0" Margin="0,12,0,0">
+                    <TextBlock x:Name="CostLabel" Text="Prix d'achat" Style="{StaticResource FieldLabel}" />
                     <TextBox x:Name="CostBox" LostFocus="Regroup_LostFocus" TextChanged="Cost_Changed" />
                 </StackPanel>
 
-                <StackPanel Grid.Row="6" Grid.Column="2" Margin="0,12,0,0">
+                <StackPanel x:Name="PricePanel" Grid.Row="6" Grid.Column="2" Margin="0,12,0,0">
                     <TextBlock x:Name="PriceLabel" Text="Prix de vente *" Style="{StaticResource FieldLabel}" />
                     <TextBox x:Name="PriceBox" LostFocus="Regroup_LostFocus" TextChanged="Price_Changed" />
                     <TextBlock x:Name="PriceMinimumHint" Margin="0,4,0,0" FontSize="11"
@@ -165,27 +165,27 @@
                                Text="Laissez vide pour négocier librement, ou indiquez le prix minimum à accepter." />
                 </StackPanel>
 
-                <StackPanel Grid.Row="7" Grid.Column="0" Margin="0,12,0,0">
+                <StackPanel x:Name="MargePanel" Grid.Row="7" Grid.Column="0" Margin="0,12,0,0">
                     <TextBlock Text="Marge bénéficiaire (%)" Style="{StaticResource FieldLabel}" />
                     <TextBox x:Name="MargeBox" LostFocus="Regroup_LostFocus" TextChanged="Marge_Changed" />
                 </StackPanel>
-                <StackPanel Grid.Row="7" Grid.Column="2" Margin="0,12,0,0" VerticalAlignment="Bottom">
+                <StackPanel x:Name="MargeHintPanel" Grid.Row="7" Grid.Column="2" Margin="0,12,0,0" VerticalAlignment="Bottom">
                     <TextBlock Text="Modifiez la marge ou le prix de vente : l'autre se recalcule"
                                Style="{StaticResource PageSubtitle}" TextWrapping="Wrap" />
                 </StackPanel>
 
-                <StackPanel Grid.Row="8" Grid.Column="0" Margin="0,12,0,0">
+                <StackPanel x:Name="QuantityPanel" Grid.Row="8" Grid.Column="0" Margin="0,12,0,0">
                     <TextBlock x:Name="QuantityLabel" Text="Quantité initiale" Style="{StaticResource FieldLabel}" />
                     <TextBox x:Name="QuantityBox" LostFocus="Regroup_LostFocus" />
                 </StackPanel>
 
-                <StackPanel Grid.Row="8" Grid.Column="2" Margin="0,12,0,0">
+                <StackPanel x:Name="ThresholdPanel" Grid.Row="8" Grid.Column="2" Margin="0,12,0,0">
                     <TextBlock Text="Seuil d'alerte" Style="{StaticResource FieldLabel}" />
                     <TextBox x:Name="ThresholdBox" LostFocus="Regroup_LostFocus"
                              ToolTip="En dessous de ce niveau, le produit est signalé en stock bas" />
                 </StackPanel>
 
-                <StackPanel Grid.Row="9" Grid.Column="0" Margin="0,12,0,0">
+                <StackPanel x:Name="SupplierPanel" Grid.Row="9" Grid.Column="0" Margin="0,12,0,0">
                     <TextBlock Text="Fournisseur" Style="{StaticResource FieldLabel}" />
                     <ComboBox x:Name="SupplierBox" SelectedValuePath="Id">
                         <ComboBox.ItemTemplate>
@@ -197,17 +197,51 @@
                 </StackPanel>
 
                 <StackPanel Grid.Row="10" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,12,0,0">
-                    <TextBlock Text="Unité d'affichage (optionnel)" Style="{StaticResource FieldLabel}" />
+                    <TextBlock x:Name="UnitLabel" Text="Unité d'affichage (optionnel)" Style="{StaticResource FieldLabel}" />
                     <TextBox x:Name="UnitBox" ToolTip="Ex: page, service, copie…" />
-                    <TextBlock Text="Laissez vide pour utiliser « unité » par défaut"
+                    <TextBlock x:Name="UnitHint" Text="Laissez vide pour utiliser « unité » par défaut"
                                Style="{StaticResource PageSubtitle}" />
                 </StackPanel>
 
                 <!-- Charges added on top at the till, and fraction prices. -->
-                <Border Grid.Row="12" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,16,0,0" Padding="12,10"
+                <Border x:Name="OptionsBorder" Grid.Row="12" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,16,0,0" Padding="12,10"
                         BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4">
                     <StackPanel>
                         <TextBlock Text="Options de vente" FontWeight="SemiBold" Margin="0,0,0,8" />
+
+                        <!-- Débit de boisson: bought by the caisse, sold by the bottle (vente mixte).
+                             Shown for a débit de boisson, or a product that already sells this way.
+                             Prix d'achat / Prix de vente above then mean the CAISSE; the stock and
+                             the stored purchase cost are per bottle. -->
+                        <StackPanel x:Name="MixtePanel" Visibility="Collapsed" Margin="0,0,0,12">
+                            <CheckBox x:Name="MixteCheck" Content="Acheté en caisses, vendu à la bouteille"
+                                      Checked="Mixte_Changed" Unchecked="Mixte_Changed" />
+                            <StackPanel x:Name="MixteFields" Margin="20,8,0,0" Visibility="Collapsed">
+                                <!-- Both units here, side by side, so they cannot be swapped: what is bought
+                                     (caisse) and what one is made of (bouteille, the unit of the stock). -->
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Acheté en" VerticalAlignment="Center" Width="150" />
+                                    <TextBox x:Name="MixteUnitBox" Width="110" Text="Caisse" TextChanged="MixteInput_Changed"
+                                             ToolTip="Ce que vous achetez : Caisse, Casier, Carton, Pack…" />
+                                    <TextBlock Text="de" VerticalAlignment="Center" Margin="10,0,8,0" />
+                                    <TextBox x:Name="MixteFactorBox" Width="60" TextChanged="MixteInput_Changed"
+                                             ToolTip="Combien d'unités dans une caisse (12, 16, 24…)" />
+                                    <TextBox x:Name="MixteBaseBox" Width="110" Margin="8,0,0,0" Text="Bouteille" TextChanged="MixteInput_Changed"
+                                             ToolTip="Ce que vous vendez au détail : Bouteille, Canette, Paquet… Le stock est compté dans cette unité." />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <TextBlock x:Name="MixteDetailLabel" Text="Prix de vente d'une bouteille *" VerticalAlignment="Center" Width="150" TextWrapping="Wrap" />
+                                    <TextBox x:Name="MixteDetailPriceBox" Width="110" LostFocus="Regroup_LostFocus" TextChanged="MixteInput_Changed" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <TextBlock Text="À la vente" VerticalAlignment="Center" Width="150" />
+                                    <ComboBox x:Name="MixteModeBox" Width="300" SelectionChanged="MixteMode_Changed"
+                                              ToolTip="Ce qu'un clic sur le produit ajoute dans Ventes" />
+                                </StackPanel>
+                                <TextBlock x:Name="MixteHint" Margin="0,6,0,0" FontSize="11.5" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextMuted}" />
+                            </StackPanel>
+                        </StackPanel>
 
                         <!-- Effort de guerre: a fixed amount per unit, printed under the TVA. -->
                         <Grid x:Name="EffortGuerrePanel">
@@ -223,7 +257,7 @@
                         </Grid>
 
                         <!-- Emballage récupérable: a deposit per unit, charged at the till or not. -->
-                        <Grid Margin="0,10,0,0">
+                        <Grid x:Name="EmballageGrid" Margin="0,10,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="180" />

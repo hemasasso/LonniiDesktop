@@ -176,8 +176,7 @@ public sealed class NetworkDisplaySettings : CharacterDisplaySettings
 public sealed class CustomerDisplaySettings
 {
     private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Lonnii", "customer-display.json");
+        Lonnii.Client.Services.ClientPaths.Root, "customer-display.json");
 
     /// <summary>Master switch: off, nothing is shown anywhere.</summary>
     public bool Enabled { get; set; } = true;
@@ -227,6 +226,10 @@ public sealed class CustomerDisplaySettings
     /// <summary>Côte à côte: the picture on the right half instead of the left.</summary>
     public bool IdleMediaRight { get; set; }
 
+    /// <summary>Côte à côte: the picture stays on its half during a sale, with the shop's name,
+    /// welcome text and QR code in a band at its bottom; the basket and totals take the other half.</summary>
+    public bool IdleMediaWhileSelling { get; set; } = true;
+
     /// <summary>The line under the shop's name. Empty hides it.</summary>
     public string IdleTitle { get; set; } = "Bienvenue";
 
@@ -238,7 +241,7 @@ public sealed class CustomerDisplaySettings
     public string? IdleMediaPath { get; set; }
 
     public static readonly string MediaFolder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Lonnii", "customer-display-media");
+        Lonnii.Client.Services.ClientPaths.Root, "customer-display-media");
 
     public static readonly string[] VideoExtensions = [".mp4", ".wmv", ".avi", ".mov", ".m4v"];
 

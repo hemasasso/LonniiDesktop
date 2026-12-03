@@ -92,6 +92,7 @@ public static class SousTypesCompte
     public const string StocksProduits = "stocks_produits";
     public const string StocksMarchandises = "stocks_marchandises";
     public const string Clients = "clients";
+    public const string Fournisseurs = "fournisseurs";
     public const string Resultat = "resultat";
 
     // resultat_comptes

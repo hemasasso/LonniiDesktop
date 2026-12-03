@@ -34,6 +34,22 @@
                 </Border>
                 </StackPanel>
 
+                <!-- Type d'activité: what kind of business the espace runs; admins only (the API checks the same). -->
+                <StackPanel x:Name="ActivityPanel" Visibility="Collapsed">
+                    <TextBlock Text="TYPE D'ACTIVITÉ" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
+                    <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"
+                            BorderThickness="1" CornerRadius="3" Padding="16,12">
+                        <DockPanel>
+                            <Button x:Name="ActivityButton" DockPanel.Dock="Right" Content="Changer" VerticalAlignment="Center"
+                                    Style="{StaticResource SecondaryButton}" Click="ChangeActivity_Click" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="ActivityText" FontWeight="SemiBold" />
+                                <TextBlock x:Name="ActivityHint" Style="{StaticResource PageSubtitle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
+
                 <!-- Devise -->
                 <StackPanel x:Name="CurrencyPanel" Visibility="Collapsed">
                     <TextBlock Text="DEVISE" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
@@ -89,6 +105,8 @@
                             </StackPanel>
                         </DockPanel>
                     </Border>
+                </StackPanel>
+                <StackPanel x:Name="StockSettingsPanel" Visibility="Collapsed">
                     <TextBlock Text="STOCK" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
                     <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"
                             BorderThickness="1" CornerRadius="3" Padding="16,12">
@@ -102,6 +120,8 @@
                             </StackPanel>
                         </DockPanel>
                     </Border>
+                </StackPanel>
+                <StackPanel x:Name="ReceiptSettingsPanel" Visibility="Collapsed">
                     <TextBlock Text="REÇUS ET FACTURES" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
                     <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"
                             BorderThickness="1" CornerRadius="3" Padding="16,12">
@@ -119,7 +139,7 @@
                 </StackPanel>
 
                 <!-- This computer's name, as the shop's phones see it when printing on a poste. -->
-                <StackPanel x:Name="PosteNamePanel">
+                <StackPanel x:Name="PosteNamePanel" Visibility="Collapsed">
                     <TextBlock Text="NOM DE CE POSTE" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
                     <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"
                             BorderThickness="1" CornerRadius="3" Padding="16,12">
@@ -135,7 +155,7 @@
                 </StackPanel>
 
                 <!-- Classic computer or touch POS terminal: chosen at install, switchable here. -->
-                <StackPanel x:Name="DeviceModePanel">
+                <StackPanel x:Name="DeviceModePanel" Visibility="Collapsed">
                     <TextBlock Text="TYPE DE POSTE" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
                     <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"
                             BorderThickness="1" CornerRadius="3" Padding="16,12">
@@ -183,6 +203,14 @@
                                       Checked="CalculAutomatique_Changed" Unchecked="CalculAutomatique_Changed" />
                             <TextBlock Style="{StaticResource PageSubtitle}" Margin="20,4,0,0" TextWrapping="Wrap"
                                        Text="Activé (par défaut) : ventes, charges et amortissement alimentent les statuts automatiquement - seuls les produits et charges financiers/exceptionnels se saisissent en écriture. Désactivé : chaque compte se saisit en écriture, pour une entreprise qui tient ses comptes elle-même." />
+
+                            <TextBlock Text="Grand livre : détail des ventes" FontWeight="SemiBold" Margin="0,14,0,4" />
+                            <RadioButton x:Name="GrandLivreParJourRadio" GroupName="GrandLivreDetail" IsChecked="True"
+                                         Content="Une ligne par jour (recommandé)" Checked="GrandLivreDetail_Changed" />
+                            <RadioButton x:Name="GrandLivreParVenteRadio" GroupName="GrandLivreDetail" Margin="0,4,0,0"
+                                         Content="Une ligne par vente" Checked="GrandLivreDetail_Changed" />
+                            <TextBlock Style="{StaticResource PageSubtitle}" Margin="20,4,0,0" TextWrapping="Wrap"
+                                       Text="Par jour : les ventes et les encaissements de chaque jour sur une seule ligne par compte, avec les numéros de ventes concernés - lisible et court à imprimer. Par vente : chaque vente et chaque paiement sur sa ligne, plus long pour une boutique très active." />
                         </StackPanel>
                     </Border>
                 </StackPanel>

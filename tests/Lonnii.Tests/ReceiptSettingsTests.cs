@@ -3,8 +3,13 @@ using System.Drawing.Imaging;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Lonnii.Data;
+using Lonnii.Data.Services;
 using Lonnii.Shared.Contracts;
+using Lonnii.Shared.Security;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Lonnii.Tests;
 
@@ -190,6 +195,73 @@ public class ReceiptSettingsTests : IAsyncLifetime
             FontSize: fontSize ?? from.FontSize,
             ReceiptTitleFontSize: from.ReceiptTitleFontSize,
             FactureTitleFontSize: from.FactureTitleFontSize);
+
+    // --- One right per "Configurer" screen (user, 2026-11-30) ---
+
+    [Fact]
+    public async Task A_member_with_the_sales_settings_right_changes_the_tva_but_not_the_receipt()
+    {
+        var owner = await SignUpOwnerAsync();
+        await AddMemberAsync(owner);
+        var memberId = (await SignInAsync(MemberEmail, MemberPassword)).UserId;
+        (await SendAsync(HttpMethod.Post, "/api/privileges/gestion", owner,
+            new SetPrivilegeRequest(memberId, Priv.Gestion.ManageParametresVente, true))).EnsureSuccessStatusCode();
+        var member = await SignInAsync(MemberEmail, MemberPassword);
+
+        // Never saved before: every field comes back as displayed, and only the TVA changes.
+        var current = await GetAsync(member);
+        var tva = await SendAsync(HttpMethod.Put, "/api/parametres/recu", member, From(current, tvaRate: 18m));
+        Assert.True(tva.IsSuccessStatusCode, await tva.Content.ReadAsStringAsync());
+        Assert.Equal(18m, (await GetAsync(member)).TvaRate);
+
+        var recu = await SendAsync(HttpMethod.Put, "/api/parametres/recu", member, From(await GetAsync(member), companyName: "Autre nom"));
+        Assert.Equal(HttpStatusCode.Forbidden, recu.StatusCode);
+        Assert.Null((await GetAsync(member)).CompanyName);
+
+        var remise = await SendAsync(HttpMethod.Put, "/api/parametres/recu/remise", member, new SaveRemiseSettingRequest(true));
+        Assert.True(remise.IsSuccessStatusCode);
+    }
+
+    [Fact]
+    public async Task The_new_settings_rights_go_once_to_whoever_held_the_receipt_right()
+    {
+        var owner = await SignUpOwnerAsync();
+        await AddMemberAsync(owner);
+        var memberId = (await SignInAsync(MemberEmail, MemberPassword)).UserId;
+        (await SendAsync(HttpMethod.Post, "/api/privileges/gestion", owner,
+            new SetPrivilegeRequest(memberId, Priv.Gestion.ManageRecuFacture, true))).EnsureSuccessStatusCode();
+
+        string[] nouveaux = [Priv.Gestion.ManageParametresVente, Priv.Gestion.ManageParametresStock];
+        async Task<List<string>> GrantsAsync()
+        {
+            using var scope = _factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
+            return await db.GestionUserPrivileges.Where(g => g.UserId == memberId && g.IsActive)
+                .Select(g => g.Privilege!.Name).ToListAsync();
+        }
+        async Task SeedAsync(bool asBeforeTheUpdate)
+        {
+            using var scope = _factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
+            if (asBeforeTheUpdate)
+            {
+                // A database from before the split: the two privileges do not exist yet.
+                db.GestionUserPrivileges.RemoveRange(db.GestionUserPrivileges.Where(g => nouveaux.Contains(g.Privilege!.Name)));
+                db.GestionPrivileges.RemoveRange(db.GestionPrivileges.Where(p => nouveaux.Contains(p.Name)));
+                await db.SaveChangesAsync();
+            }
+            await new DatabaseSeeder(db).SeedAsync();
+        }
+
+        await SeedAsync(asBeforeTheUpdate: true);
+        Assert.Superset(nouveaux.ToHashSet(), (await GrantsAsync()).ToHashSet());
+
+        // Taken away afterwards: the next start does not give it back.
+        (await SendAsync(HttpMethod.Post, "/api/privileges/gestion", owner,
+            new SetPrivilegeRequest(memberId, Priv.Gestion.ManageParametresStock, false))).EnsureSuccessStatusCode();
+        await SeedAsync(asBeforeTheUpdate: false);
+        Assert.DoesNotContain(Priv.Gestion.ManageParametresStock, await GrantsAsync());
+    }
 
     // --- Defaults ---
 
@@ -560,6 +632,37 @@ public class ReceiptSettingsTests : IAsyncLifetime
 
         var unknown = await SendAsync(HttpMethod.Post, "/api/ventes", owner, Sale(Guid.NewGuid().ToString()));
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_deleted_serveur_leaves_the_list_but_its_sales_keep_the_name_in_receipts_and_stats()
+    {
+        var owner = await SignUpOwnerAsync();
+        var koffi = (await (await SendAsync(HttpMethod.Post, "/api/ventes/serveurs", owner,
+            new SaveServeurRequest("Koffi"))).Content.ReadFromJsonAsync<ServeurDto>())!;
+        var product = await (await SendAsync(HttpMethod.Post, "/api/stock/products", owner,
+            new SaveProductRequest("Bière", 1000m, Quantity: 10))).Content.ReadFromJsonAsync<ProductDto>();
+        var vente = (await (await SendAsync(HttpMethod.Post, "/api/ventes", owner,
+            new CreateVenteRequest([new CartItemRequest(product!.Id, 2, 1000m)], "cash", 2000m, ServeurId: koffi.Id)))
+            .Content.ReadFromJsonAsync<VenteDto>())!;
+
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await SendAsync(HttpMethod.Delete, $"/api/ventes/serveurs/{koffi.Id}", owner)).StatusCode);
+
+        var list = await (await SendAsync(HttpMethod.Get, "/api/ventes/serveurs", owner))
+            .Content.ReadFromJsonAsync<List<ServeurDto>>();
+        Assert.Empty(list!);
+
+        var reread = await (await SendAsync(HttpMethod.Get, $"/api/ventes/{vente.Id}", owner))
+            .Content.ReadFromJsonAsync<VenteDto>();
+        Assert.Equal("Koffi", reread!.ServeurNom);
+
+        var stats = await (await SendAsync(HttpMethod.Get, "/api/ventes/stats", owner))
+            .Content.ReadFromJsonAsync<VentesStatsResponse>();
+        Assert.Equal("Koffi", Assert.Single(stats!.ServeurSales!).Nom);
+
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await SendAsync(HttpMethod.Delete, $"/api/ventes/serveurs/{koffi.Id}", owner)).StatusCode);
     }
 
     [Fact]

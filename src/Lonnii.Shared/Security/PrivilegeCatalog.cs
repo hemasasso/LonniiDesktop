@@ -191,7 +191,7 @@ public static class PrivilegeCatalog
 
         // Admin-only in Lonnii Business. Grantable here: it opens every section of
         // Administration → Configuration & Serveurs to a member, so it can be handed to a team.
-        yield return new(Priv.Gestion.ManageGestionSettings, "Gérer Paramètres", "Permet de configurer les paramètres système de Gestion", admin, false);
+        yield return new(Priv.Gestion.ManageGestionSettings, "Gérer toute la configuration", "Donne toutes les sections de Configuration & Serveurs", admin, false);
         yield return new(Priv.Gestion.BackupData, "Sauvegarder Données", "Permet de créer et restaurer des sauvegardes complètes", admin, true);
         yield return new(Priv.Gestion.ManageGestionUsers, "Gérer Utilisateurs", "Permet d'ajouter et supprimer l'accès aux modules Gestion", admin, true);
         yield return new(Priv.Gestion.ViewSystemLogs, "Consulter Logs", "Permet d'accéder aux journaux système et d'audit", admin, true);
@@ -253,17 +253,19 @@ public static class PrivilegeCatalog
         yield return new(Priv.Gestion.ViewBilan, "Consulter Bilan", "Permet de consulter le bilan et le compte de résultat de l'entreprise", bilan, false);
         yield return new(Priv.Gestion.AddBilanEcriture, "Ajouter Écriture Bilan", "Permet d'ajouter des écritures au bilan", bilan, false);
         yield return new(Priv.Gestion.EditBilanEcriture, "Modifier Écriture Bilan", "Permet de modifier les écritures du bilan", bilan, false);
-        yield return new(Priv.Gestion.DeleteBilanEcriture, "Supprimer Écriture Bilan", "Permet de supprimer des écritures du bilan", bilan, true);
-        yield return new(Priv.Gestion.ManageBilanComptes, "Gérer Comptes Bilan", "Permet de créer et gérer les comptes du bilan", bilan, true);
+        // Grantable since 2026-11-30 (were admin-only): in a company these are the comptable's job.
+        yield return new(Priv.Gestion.DeleteBilanEcriture, "Supprimer Écriture Bilan", "Permet de supprimer des écritures du bilan", bilan, false);
+        yield return new(Priv.Gestion.ManageBilanComptes, "Gérer Comptes Bilan", "Permet de créer et gérer les comptes du plan comptable", bilan, false);
         yield return new(Priv.Gestion.ExportBilan, "Exporter Bilan", "Permet d'exporter le bilan et le compte de résultat", bilan, false);
         yield return new(Priv.Gestion.ViewResultat, "Consulter Résultat", "Permet de consulter le compte de résultat", bilan, false);
+        yield return new(Priv.Gestion.ViewGrandLivre, "Consulter Grand livre", "Permet de consulter et d'imprimer le grand livre : les mouvements de chaque compte sur une période", bilan, false);
 
         // Not in setup_amortissement_bilan.sql or any other repo SQL, yet gestionBilan.js
         // gates its stock-début and manual résultat amounts on it and gestion.js grants it to
         // admins - so on the web only an admin could ever pass it. Catalogued so it can be
         // granted to a comptable too.
         yield return new(Priv.Gestion.EditResultatDonnees, "Modifier Données Résultat",
-            "Permet de saisir le stock de début d'année et les montants manuels du compte de résultat", bilan, true);
+            "Permet de saisir le stock de début d'année et les montants manuels du compte de résultat", bilan, false);
 
         // --- create_prestations_services_system.sql ---
         yield return new(Priv.Gestion.ViewPrestationsClients, "Voir Clients Prestations", "Permet de consulter la liste des clients", presta, false);
@@ -293,7 +295,10 @@ public static class PrivilegeCatalog
         // --- Desktop-only: one per section of Configuration & Serveurs ---
         const string config = GestionModules.Configuration;
         yield return new(Priv.Gestion.ManageDevise, "Gérer la devise", "Changer le libellé de la devise et sa position", config, false);
+        yield return new(Priv.Gestion.ManageParametresVente, "Gérer les paramètres de vente", "TVA, prélèvement, effort de guerre, serveur, livraison, remise, tuiles de Nouvelle Vente", config, false);
+        yield return new(Priv.Gestion.ManageParametresStock, "Gérer les paramètres de stock", "Vente par fraction, suivi des emballages, leur unité et le crédit d'emballages", config, false);
         yield return new(Priv.Gestion.ManageRecuFacture, "Gérer reçus et factures", "Logo, QR code, nom de l'entreprise, titre et notes des reçus et factures", config, false);
+        yield return new(Priv.Gestion.ManagePoste, "Gérer ce poste", "Nom de l'ordinateur et type de poste (classique ou caisse tactile)", config, false);
         yield return new(Priv.Gestion.ManageEcranClient, "Gérer l'écran client", "Configurer l'affichage client branché sur ce poste", config, false);
         yield return new(Priv.Gestion.ManageBilanAutomatique, "Gérer le bilan automatique", "Activer ou désactiver le calcul automatique du bilan", config, false);
         yield return new(Priv.Gestion.ViewConsommation, "Voir la consommation des données", "Consulter le volume de données de l'espace", config, false);

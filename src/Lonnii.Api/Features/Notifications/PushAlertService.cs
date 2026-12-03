@@ -57,7 +57,7 @@ public sealed partial class PushAlertService(
 
     private async Task PassAsync(CancellationToken ct)
     {
-        using var scope = scopes.CreateScope();
+        await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
 
         var tokens = await db.PushDevices.AsNoTracking().ToListAsync(ct);

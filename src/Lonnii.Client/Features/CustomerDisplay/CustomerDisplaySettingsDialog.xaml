@@ -111,6 +111,7 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <TextBlock Text="Modèle" VerticalAlignment="Top" Margin="0,6,0,8" />
@@ -135,6 +136,9 @@
                                 <TextBlock Text="(modèle Côte à côte)" Margin="12,0,0,0" Style="{StaticResource PageSubtitle}"
                                            VerticalAlignment="Center" />
                             </StackPanel>
+                            <CheckBox x:Name="MediaWhileSellingCheck" Grid.Row="7" Grid.Column="1" Margin="0,8,0,0"
+                                      Content="Garder la photo pendant la vente (modèle Côte à côte)"
+                                      ToolTip="La photo reste sur sa moitié ; le nom, le message et le QR code passent en bas de la photo, le panier et le total sur l'autre moitié." />
 
                             <TextBlock Grid.Row="2" Text="Titre" VerticalAlignment="Center" Margin="0,0,0,8" />
                             <TextBox x:Name="IdleTitleBox" Grid.Row="2" Grid.Column="1" Padding="8,6" Margin="0,0,0,8"

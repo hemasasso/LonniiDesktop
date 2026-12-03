@@ -34,7 +34,7 @@ public sealed class TopBarPreference
 public static class TopBarPreferences
 {
     private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Lonnii", "top-bar.json");
+        Lonnii.Client.Services.ClientPaths.Root, "top-bar.json");
 
     private static Dictionary<string, TopBarPreference>? _all;
 

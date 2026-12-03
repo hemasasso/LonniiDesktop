@@ -75,7 +75,7 @@ public sealed class LicenceRenewalService(
 
     private async Task RenewAllAsync(string deviceId, CancellationToken ct)
     {
-        using var scope = scopes.CreateScope();
+        await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<LonniiDbContext>();
         var guard = services.GetRequiredService<LicenceGuard>();

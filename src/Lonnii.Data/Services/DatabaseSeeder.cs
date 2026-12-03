@@ -11,7 +11,8 @@ namespace Lonnii.Data.Services;
 /// Runs on every start, not just the first. Adding a privilege to the catalogue and
 /// restarting the API is all it takes to make it available, which mirrors how the web
 /// app ships privileges as ON CONFLICT DO NOTHING migrations. Existing rows have their
-/// display text refreshed; grants are never touched.
+/// display text refreshed; grants are never touched - except once, when a privilege split
+/// off another is first created (Priv.Gestion.InheritedOnCreation).
 /// </summary>
 public class DatabaseSeeder(LonniiDbContext db)
 {
@@ -27,8 +28,9 @@ public class DatabaseSeeder(LonniiDbContext db)
     {
         await SeedCorePrivilegesAsync(ct);
         await SeedOptionPrivilegesAsync(ct);
-        await SeedGestionPrivilegesAsync(ct);
+        var created = await SeedGestionPrivilegesAsync(ct);
         await db.SaveChangesAsync(ct);
+        await InheritGrantsAsync(created, ct);
 
         // Needs the privilege ids assigned by the save above.
         await SeedRolePrivilegesAsync(ct);
@@ -91,9 +93,11 @@ public class DatabaseSeeder(LonniiDbContext db)
         }
     }
 
-    private async Task SeedGestionPrivilegesAsync(CancellationToken ct)
+    /// <returns>The privileges created by this run (absent from the database until now).</returns>
+    private async Task<List<string>> SeedGestionPrivilegesAsync(CancellationToken ct)
     {
         var existing = await db.GestionPrivileges.ToDictionaryAsync(p => p.Name, StringComparer.Ordinal, ct);
+        var created = new List<string>();
 
         foreach (var def in PrivilegeCatalog.Gestion)
         {
@@ -115,8 +119,40 @@ public class DatabaseSeeder(LonniiDbContext db)
                     Module = def.Module,
                     IsAdminOnly = def.IsAdminOnly,
                 });
+                created.Add(def.Name);
             }
         }
+        return created;
+    }
+
+    /// <summary>
+    /// A privilege split off another (Gérer reçus et factures → paramètres de vente / de stock) is given,
+    /// on the day it first exists, to everyone holding the one it came from - in every shop of this
+    /// database - so the update takes no screen away. Runs only when the privilege row was just created.
+    /// </summary>
+    private async Task InheritGrantsAsync(List<string> created, CancellationToken ct)
+    {
+        var splits = created.Where(Priv.Gestion.InheritedOnCreation.ContainsKey).ToList();
+        if (splits.Count == 0) return;
+
+        var ids = await db.GestionPrivileges.ToDictionaryAsync(p => p.Name, p => p.Id, StringComparer.Ordinal, ct);
+        foreach (var name in splits)
+        {
+            if (!ids.TryGetValue(name, out var newId) || !ids.TryGetValue(Priv.Gestion.InheritedOnCreation[name], out var parentId))
+                continue;
+            var holders = await db.GestionUserPrivileges.AsNoTracking()
+                .Where(up => up.PrivilegeId == parentId && up.IsActive)
+                .ToListAsync(ct);
+            foreach (var h in holders)
+            {
+                db.GestionUserPrivileges.Add(new GestionUserPrivilege
+                {
+                    UserId = h.UserId, GroupId = h.GroupId, PrivilegeId = newId,
+                    GrantedBy = h.GrantedBy, GrantedAt = DateTime.UtcNow, ExpiresAt = h.ExpiresAt, IsActive = true,
+                });
+            }
+        }
+        await db.SaveChangesAsync(ct);
     }
 
     private async Task SeedRolePrivilegesAsync(CancellationToken ct)

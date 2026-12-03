@@ -559,7 +559,7 @@ public static class StockEndpoints
         return Results.Ok(categories);
     }
 
-    private static async Task<IResult> CreateCategoryAsync(
+    internal static async Task<IResult> CreateCategoryAsync(
         SaveCategoryRequest request, GroupScope scope, LonniiDbContext db, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -695,12 +695,13 @@ public static class StockEndpoints
     private static async Task<IResult> ListSuppliersAsync(
         GroupScope scope, LonniiDbContext db, CancellationToken ct)
     {
+        await Bilan.ComptesAuxiliaires.EnsureSuppliersAsync(db, scope.GroupId, ct);
         var suppliers = await db.Suppliers
             .Where(s => s.GroupId == scope.GroupId)
             .OrderBy(s => s.Name)
             .Select(s => new SupplierDto(
                 s.Id, s.Name, s.ContactPerson, s.Email, s.Phone, s.Address, s.City, s.Country,
-                s.PaymentTerms, s.Notes, s.Rating, s.IsActive, s.MontantDu))
+                s.PaymentTerms, s.Notes, s.Rating, s.IsActive, s.MontantDu, null, s.CompteNumero))
             .ToListAsync(ct);
 
         // Emballages still to give back to each supplier (reçus - rendus), for the Fournisseurs window.
@@ -716,7 +717,7 @@ public static class StockEndpoints
         return Results.Ok(suppliers);
     }
 
-    private static async Task<IResult> CreateSupplierAsync(
+    internal static async Task<IResult> CreateSupplierAsync(
         SaveSupplierRequest request, GroupScope scope, LonniiDbContext db, CancellationToken ct)
     {
         var validationError = ValidateSupplier(request);
@@ -731,6 +732,7 @@ public static class StockEndpoints
 
         db.Suppliers.Add(supplier);
         await db.SaveChangesAsync(ct);
+        await Bilan.ComptesAuxiliaires.EnsureSuppliersAsync(db, scope.GroupId, ct);
 
         return Results.Created($"/api/stock/suppliers/{supplier.Id}", ToDto(supplier));
     }
@@ -787,7 +789,7 @@ public static class StockEndpoints
 
     private static SupplierDto ToDto(Supplier s) => new(
         s.Id, s.Name, s.ContactPerson, s.Email, s.Phone, s.Address, s.City, s.Country,
-        s.PaymentTerms, s.Notes, s.Rating, s.IsActive, s.MontantDu);
+        s.PaymentTerms, s.Notes, s.Rating, s.IsActive, s.MontantDu, null, s.CompteNumero);
 
     /// <summary>
     /// Checks SKU and barcode uniqueness within the group before the database does, so the
@@ -887,7 +889,8 @@ public static class StockEndpoints
         NormaliseType(p.TypeProduit), p.MarginPercentage,
         p.VenteMixte, p.UniteVente, p.FacteurConversion, p.PrixVenteDetail,
         p.EffortGuerre, p.EmballageRecuperable, p.ConsigneMontant,
-        p.PrixQuart, p.PrixDemi, p.PrixTroisQuarts, p.FractionOuverte, p.EmballageContenance, p.EmballageTypeId);
+        p.PrixQuart, p.PrixDemi, p.PrixTroisQuarts, p.FractionOuverte, p.EmballageContenance, p.EmballageTypeId,
+        p.VenteMixte ? VenteMixteModes.Normalize(p.VenteMixteMode) : null);
 
     /// <summary>Effort de guerre, consigne and fraction prices. A null field is one the client
     /// did not send (the phone, an older desktop): it keeps the stored value. 0 clears it.</summary>
@@ -910,6 +913,10 @@ public static class StockEndpoints
         product.PrixQuart = product.VenteMixte ? null : Amount(request.PrixQuart, product.PrixQuart);
         product.PrixDemi = product.VenteMixte ? null : Amount(request.PrixDemi, product.PrixDemi);
         product.PrixTroisQuarts = product.VenteMixte ? null : Amount(request.PrixTroisQuarts, product.PrixTroisQuarts);
+
+        // Caisse or bouteille at the till: null keeps it (a client that does not know the field).
+        if (request.VenteMixteMode is { } mode) product.VenteMixteMode = VenteMixteModes.Normalize(mode);
+        if (!product.VenteMixte) product.VenteMixteMode = null;
     }
 
     /// <summary>A crate in an interchangeable-emballage group: the group must exist in this

@@ -246,6 +246,19 @@ public static class BackupEndpoints
             }
         }
 
+        // Null: an older host, or the shop has not chosen yet - leave what is here.
+        if (ActivityTypes.IsKnown(request.ActivityType))
+        {
+            var type = ActivityTypes.Normalize(request.ActivityType);
+            changed |= groupe.DesktopActivityType != type;
+            groupe.DesktopActivityType = type;
+            if (request.ServicesStock is { } stock)
+            {
+                changed |= groupe.DesktopServicesStock != stock;
+                groupe.DesktopServicesStock = stock;
+            }
+        }
+
         if (changed) await db.SaveChangesAsync(ct);
         return Results.NoContent();
     }

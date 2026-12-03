@@ -46,20 +46,38 @@ Name: "api"; Description: "Serveur Lonnii Business (base de données de la bouti
 [Files]
 Source: "{#PublishDir}\Client\*"; DestDir: "{app}\Client"; Components: client; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "{#PublishDir}\Api\*"; DestDir: "{app}\Api"; Components: api; Flags: recursesubdirs createallsubdirs ignoreversion
+; Remote assistance: RustDesk, unmodified, as its own program (AGPL - see LISEZ-MOI.txt beside it).
+; Shipped under its versioned name (rustdesk-1.4.9-x86_64.exe), older copies removed in [InstallDelete]:
+; a copy open during a support session is never overwritten, and the app uses the newest one present.
+Source: "{#PublishDir}\Assistance\rustdesk-*.exe"; DestDir: "{app}\Assistance"; Components: client; Flags: ignoreversion
+Source: "{#PublishDir}\Assistance\LISEZ-MOI.txt"; DestDir: "{app}\Assistance"; Components: client; Flags: ignoreversion
+; Registers the "Lonnii Till Update" task (see [Run]); not kept after setup.
+Source: "register-till-update.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Dirs]
 ; The shop's data (database, signing key, backups). Created here so its permissions can be set
 ; below before the API first writes to it.
 Name: "{commonappdata}\Lonnii"; Components: api
+; Where the app leaves an update for "Lonnii Till Update" (TillUpdate.DropDirectory). Every account
+; writes there; the task trusts nothing in it and checks our signature on its own copy.
+Name: "{commonappdata}\Lonnii Business Update"; Permissions: authusers-modify
 
 [InstallDelete]
+; Remote assistance copies of earlier versions (1.0.28 named it plain rustdesk.exe). One still open is
+; simply left; the app always starts the newest.
+Type: files; Name: "{app}\Assistance\rustdesk*.exe"
 ; Shortcuts from the builds named plain "Lonnii".
 Type: files; Name: "{autodesktop}\Lonnii.lnk"
 Type: filesandordirs; Name: "{autoprograms}\Lonnii"
 
 [UninstallDelete]
+; Remote assistance, including a copy left by an older version.
+Type: filesandordirs; Name: "{app}\Assistance"
 ; The verified copy of an update the API last launched (see UpdateInstallEndpoints).
 Type: filesandordirs; Name: "{app}\Api\update-run"
+; The same for a till (Lonnii.Updater), and the folder the app hands updates over in.
+Type: filesandordirs; Name: "{app}\Client\update-run"
+Type: filesandordirs; Name: "{commonappdata}\Lonnii Business Update"
 
 [Registry]
 ; Classic computer or touch POS (see DeviceModePage in [Code]). Machine-wide, read by the client
@@ -103,11 +121,16 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Create /F /TN ""Lonnii API"" /SC O
 ; rebuilds the task.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1); Set-ScheduledTask -TaskName 'Lonnii API' -Settings $s"""; Components: api; Flags: runhidden
 Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""Lonnii API"""; Components: api; Flags: runhidden
+; Every computer (till or main): updates without the Windows prompt, started by the app (TillUpdate).
+; The drop folder's grant again, in case it already existed: Authenticated Users may change files there.
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\Lonnii Business Update"" /grant *S-1-5-11:(OI)(CI)M /Q"; Flags: runhidden
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{tmp}\register-till-update.ps1"" -Updater ""{app}\Client\Lonnii.Updater.exe"""; Flags: runhidden
 Filename: "{app}\Client\Lonnii.Client.exe"; Description: "Lancer Lonnii Business"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\schtasks.exe"; Parameters: "/End /TN ""Lonnii API"""; Flags: runhidden; RunOnceId: "EndApi"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""Lonnii API"""; Flags: runhidden; RunOnceId: "DeleteApi"
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""Lonnii Till Update"""; Flags: runhidden; RunOnceId: "DeleteTillUpdate"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Lonnii.Api.exe"; Flags: runhidden; RunOnceId: "KillApi"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Lonnii API"""; Flags: runhidden; RunOnceId: "FwApi"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Lonnii Discovery"""; Flags: runhidden; RunOnceId: "FwDiscovery"

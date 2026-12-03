@@ -86,7 +86,7 @@ public sealed class CloudBackupService(
     {
         var allSucceeded = true;
 
-        using var scope = scopes.CreateScope();
+        await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
 
         var groupIds = await db.CloudBackupStates
@@ -99,7 +99,7 @@ public sealed class CloudBackupService(
             var written = dbPaths.LastWriteUtc();
             if (_lastSeenWrite.TryGetValue(groupId, out var seen) && written <= seen) continue;
 
-            using var inner = scopes.CreateScope();
+            await using var inner = scopes.CreateAsyncScope();
             var outcome = await inner.ServiceProvider.GetRequiredService<CloudBackupRunner>().RunAsync(groupId, ct);
 
             // Taken after the run, which itself writes its result: only later writes count.

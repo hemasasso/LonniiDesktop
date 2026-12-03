@@ -733,6 +733,11 @@ public class Client
     public string? Adresse { get; set; }
     public string? Ville { get; set; }
     public string? Notes { get; set; }
+
+    /// <summary>The client's own account under 41 Clients: 41101, 41102… Given once, in creation
+    /// order, and never changed (ComptesAuxiliaires).</summary>
+    public string? CompteNumero { get; set; }
+
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;

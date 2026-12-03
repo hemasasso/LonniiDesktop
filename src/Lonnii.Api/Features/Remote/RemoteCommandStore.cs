@@ -105,13 +105,30 @@ public sealed class RemoteCommandStore
 
     public RemoteCommandDto Enqueue(string groupId, RemoteCommandDto command)
     {
+        EnqueueMany(groupId, [command]);
+        return command;
+    }
+
+    /// <summary>Adds several requests in one write (a whole catalogue copied from the dashboard).</summary>
+    public void EnqueueMany(string groupId, IReadOnlyCollection<RemoteCommandDto> commands)
+    {
         lock (LockFor(groupId))
         {
             var all = Read(groupId);
-            all.Add(command);
-            Write(groupId, all.OrderByDescending(c => c.RequestedAt).Take(KeepPerShop).ToList());
-            return command;
+            all.AddRange(commands);
+            Write(groupId, Trim(all));
         }
+    }
+
+    /// <summary>Keeps every request still waiting - dropping one would lose a change nobody was told
+    /// about - and only the newest settled ones, up to <see cref="KeepPerShop"/> in all.</summary>
+    private static List<RemoteCommandDto> Trim(List<RemoteCommandDto> all)
+    {
+        var pending = all.Where(c => c.Status == RemoteCommandStatuses.Pending).ToList();
+        var settled = all.Where(c => c.Status != RemoteCommandStatuses.Pending)
+            .OrderByDescending(c => c.RequestedAt)
+            .Take(Math.Max(0, KeepPerShop - pending.Count));
+        return pending.Concat(settled).OrderByDescending(c => c.RequestedAt).ToList();
     }
 
     /// <summary>What the shop's host still has to do, oldest first. A request older than

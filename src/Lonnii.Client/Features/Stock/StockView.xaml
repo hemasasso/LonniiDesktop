@@ -20,7 +20,7 @@
                                Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="Gestion de Stock" FontSize="18" FontWeight="Bold"
+                    <TextBlock x:Name="PageTitleText" Text="Gestion de Stock" FontSize="18" FontWeight="Bold"
                                Foreground="{DynamicResource Accent}" />
                     <TextBlock x:Name="SummaryText" Style="{StaticResource PageSubtitle}" />
                 </StackPanel>
@@ -44,7 +44,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE7B8;" FontFamily="Segoe MDL2 Assets"
                                    Style="{StaticResource ButtonContentText}" Margin="0,0,6,0" />
-                        <TextBlock Text="Stock" Style="{StaticResource ButtonContentText}" />
+                        <TextBlock x:Name="StockTabText" Text="Stock" Style="{StaticResource ButtonContentText}" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="AnalyseTabButton" Margin="0,0,6,6"
@@ -399,7 +399,7 @@
                                         BorderBrush="{DynamicResource Border}" BorderThickness="1"
                                         CornerRadius="8" ClipToBounds="True">
                                     <Grid>
-                                        <TextBlock Text="📦" FontSize="32" HorizontalAlignment="Center"
+                                        <TextBlock Text="{Binding PlaceholderIcon}" FontSize="32" HorizontalAlignment="Center"
                                                    VerticalAlignment="Center"
                                                    Visibility="{Binding HasNoThumbnail, Converter={StaticResource BoolToVis}}" />
                                         <!-- Uniform, not UniformToFill: a fill crops to the box,
@@ -431,7 +431,8 @@
                                         <TextBlock Text="{Binding Product.Price, Converter={StaticResource Currency}}"
                                                    Foreground="{DynamicResource TextSecondary}" />
                                         <TextBlock FontSize="11" Foreground="{DynamicResource TextMuted}"
-                                                   Margin="6,0,0,0" VerticalAlignment="Center">
+                                                   Margin="6,0,0,0" VerticalAlignment="Center"
+                                                   Visibility="{Binding ShowsQuantity, Converter={StaticResource BoolToVis}}">
                                             <Run Text="Qté : " />
                                             <Run Text="{Binding Product.QuantityDisplay, Mode=OneWay}" />
                                         </TextBlock>

@@ -164,6 +164,14 @@ public partial class GroupPickerWindow : Window
             App.Settings.LastGroupId = item.Groupe.Id;
             App.Settings.Save();
 
+            // A new espace: its admin says once what kind of business it is. "Plus tard" keeps
+            // Ventes régulières and asks again next time. Never from afar: chosen at the shop.
+            if (!_session.IsRemote && _session.Groupe?.MustChooseActivity == true)
+            {
+                Cursor = null;
+                Lonnii.Client.Features.Parametres.ActivityTypeDialog.Show(this, _session, firstTime: true);
+            }
+
             DialogResult = true;
         }
         catch (ApiException ex) when (IsUnknownDevice(ex))

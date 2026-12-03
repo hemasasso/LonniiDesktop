@@ -119,7 +119,23 @@
                        Foreground="{DynamicResource TextPrimary}" />
         </Border>
 
-        <!-- A new version held by the shop's main computer; admins only. -->
+        <!-- Remote assistance open (RustDesk): always visible while it runs, with one click to stop it. -->
+        <Border x:Name="AssistanceBanner" DockPanel.Dock="Top" Visibility="Collapsed"
+                Background="{DynamicResource DangerLight}"
+                BorderBrush="{DynamicResource Danger}" BorderThickness="0,0,0,1" Padding="14,5">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Arrêter l'assistance"
+                        Style="{StaticResource DangerButton}"
+                        Padding="12,3" Margin="12,0,0,0" Click="StopAssistance_Click" />
+                <TextBlock TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextPrimary}">
+                    <Run FontWeight="SemiBold" Text="Assistance à distance ouverte." />
+                    <Run Text="Donnez au technicien Lonnii l'identifiant et le mot de passe affichés dans la fenêtre d'assistance. Il ne peut rien faire sans eux. Arrêtez dès que c'est terminé." />
+                </TextBlock>
+            </DockPanel>
+        </Border>
+
+        <!-- A new version held by the shop's main computer; shown to everyone signed in. -->
         <Border x:Name="UpdateBanner" DockPanel.Dock="Top" Visibility="Collapsed"
                 Background="{DynamicResource AccentLight}"
                 BorderBrush="{DynamicResource Accent}" BorderThickness="0,0,0,1" Padding="14,5">
@@ -232,6 +248,7 @@
                                 <MenuItem Header="Changer mon mot de passe…" Click="ChangePassword_Click" />
                                 <MenuItem Header="Apparence de la barre…" Click="TopBarStyle_Click" />
                                 <Separator />
+                                <MenuItem Header="Assistance à distance…" Click="Assistance_Click" />
                                 <MenuItem Header="À propos de Lonnii…" Click="About_Click" />
                                 <MenuItem Header="Se déconnecter" Click="SignOut_Click" />
                                 <MenuItem Header="Quitter" Click="Quit_Click" InputGestureText="Alt+F4" />

@@ -57,6 +57,7 @@ public partial class VenteReceiptDialog : Window
         Title = facture ? "Facture" : "Reçu de vente";
         PrintButton.Content = facture ? "🖨 Imprimer Facture" : "🖨 Imprimer";
         TemplateText.Text = $"Modèle : {ReceiptTemplates.Label(template)}";
+        TemplateText.ToolTip = TemplateText.Text;
 
         PaperHost.Content = _build(false);
 
@@ -65,7 +66,7 @@ public partial class VenteReceiptDialog : Window
         {
             ReceiptTemplates.A4 => landscape ? (1220d, 960d) : (900d, 900d),
             ReceiptTemplates.A5 => landscape ? (900d, 720d) : (680d, 900d),
-            ReceiptTemplates.Compact => (380d, 720d),
+            ReceiptTemplates.Compact => (420d, 720d),
             _ => (520d, 720d),
         };
         // Never larger than the screen: a landscape A4 would otherwise open half off it.

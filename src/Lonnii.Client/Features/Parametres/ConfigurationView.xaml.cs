@@ -28,16 +28,22 @@ public partial class ConfigurationView : UserControl
 
         Show(ConnexionPanel, Priv.Gestion.ViewConnexion);
         Show(CurrencyPanel, Priv.Gestion.ManageDevise);
-        Show(VentesSettingsPanel, Priv.Gestion.ManageRecuFacture);
+        Show(VentesSettingsPanel, Priv.Gestion.ManageParametresVente);
+        Show(StockSettingsPanel, Priv.Gestion.ManageParametresStock);
+        Show(ReceiptSettingsPanel, Priv.Gestion.ManageRecuFacture);
+        Show(PosteNamePanel, Priv.Gestion.ManagePoste);
+        Show(DeviceModePanel, Priv.Gestion.ManagePoste);
         Show(CustomerDisplaySettingsPanel, Priv.Gestion.ManageEcranClient);
         Show(BilanSettingsPanel, Priv.Gestion.ManageBilanAutomatique);
         Show(ConsumptionPanel, Priv.Gestion.ViewConsommation);
         Show(EspaceDataPanel, Priv.Gestion.ManageDonneesEspace);
+        ActivityPanel.Visibility = _session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
 
         // Whichever section comes first on screen should not open with a gap above it.
         var first = new FrameworkElement[]
         {
-            ConnexionPanel, CurrencyPanel, VentesSettingsPanel, PosteNamePanel, CustomerDisplaySettingsPanel,
+            ConnexionPanel, ActivityPanel, CurrencyPanel, VentesSettingsPanel, StockSettingsPanel, ReceiptSettingsPanel,
+            PosteNamePanel, DeviceModePanel, CustomerDisplaySettingsPanel,
             BilanSettingsPanel, ConsumptionPanel, EspaceDataPanel,
         }.FirstOrDefault(p => p.Visibility == Visibility.Visible);
         if (first is Panel { Children.Count: > 0 } panel && panel.Children[0] is FrameworkElement header)
@@ -107,7 +113,28 @@ public partial class ConfigurationView : UserControl
         CurrencyBox.Text = groupe?.CurrencyLabel ?? Money.Label;
         (groupe?.CurrencyBefore == true ? CurrencyBeforeRadio : CurrencyAfterRadio).IsChecked = true;
         UpdateCurrencyPreview();
+        FillActivity();
         if (_session.Can(Priv.Gestion.ManageBilanAutomatique)) _ = LoadCalculAutomatiqueAsync();
+    }
+
+    // --- Type d'activité ---
+
+    private void FillActivity()
+    {
+        var groupe = _session.Groupe;
+        var type = ActivityTypes.Normalize(groupe?.ActivityType);
+        ActivityText.Text = ActivityTypes.DisplayName(type)
+            + (type == ActivityTypes.Services ? (groupe?.ServicesStock == true ? " · avec stock" : " · sans stock") : "");
+        ActivityHint.Text = _session.IsRemote
+            ? "Se change à la boutique, pas à distance."
+            : "Lonnii adapte ses écrans à votre activité : menus, Nouvelle Vente, fiches produits.";
+        ActivityButton.IsEnabled = !_session.IsRemote;
+    }
+
+    private void ChangeActivity_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActivityTypeDialog.Show(Window.GetWindow(this), _session, firstTime: false))
+            FillActivity();
     }
 
     // --- Connexion ---
@@ -310,6 +337,7 @@ public partial class ConfigurationView : UserControl
             _loadingCalculAutomatique = true;
             var parametres = await _session.Api.GetComptabiliteParametresAsync();
             CalculAutomatiqueCheck.IsChecked = parametres.CalculAutomatique;
+            (parametres.GrandLivreParVente ? GrandLivreParVenteRadio : GrandLivreParJourRadio).IsChecked = true;
         }
         catch (ApiException)
         {
@@ -328,12 +356,20 @@ public partial class ConfigurationView : UserControl
         try
         {
             await _session.Api.SaveComptabiliteParametresAsync(
-                new SaveComptabiliteParametresRequest(CalculAutomatiqueCheck.IsChecked == true));
+                new SaveComptabiliteParametresRequest(CalculAutomatiqueCheck.IsChecked == true,
+                    GrandLivreParVenteRadio.IsChecked == true));
         }
         catch (ApiException ex)
         {
             MessageBox.Show(Window.GetWindow(this), ex.Message, "Bilan", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    /// <summary>Grand livre: one line per day (default) or per sale - saved with the other bilan setting.</summary>
+    private void GrandLivreDetail_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        CalculAutomatique_Changed(sender, e);
     }
 
     // --- Consommation données ---

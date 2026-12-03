@@ -215,7 +215,10 @@ public partial class VentesView : UserControl
     /// <summary>A product paired with its downloaded thumbnail, for the catalogue's cards.</summary>
     /// <param name="ShowPrice">Configuration: the tile shows the price line.</param>
     /// <param name="ShowQuantity">Configuration: the tile shows the "Qté" line.</param>
-    private sealed record CatalogRow(ProductDto Product, BitmapImage? Thumbnail, bool ShowPrice = true, bool ShowQuantity = true)
+    /// <param name="PlaceholderIcon">Without a photo: the category's icon, else 🤝 for a prestation, else the cart
+    /// (CategoryIcons.ForItem).</param>
+    private sealed record CatalogRow(ProductDto Product, BitmapImage? Thumbnail, bool ShowPrice = true, bool ShowQuantity = true,
+        string PlaceholderIcon = "🛒")
     {
         public bool HasNoThumbnail => Thumbnail is null;
 
@@ -249,8 +252,28 @@ public partial class VentesView : UserControl
         // progress so the cart survives - so the cart rows, painted with copied brushes, redraw
         // themselves here. Only while shown, so a closed view does not stay subscribed.
         EventHandler onTheme = (_, _) => { RenderCart(); SchedulePreview(); };
-        Loaded += (_, _) => { ThemeManager.Changed += onTheme; RenderCart(); };
-        Unloaded += (_, _) => ThemeManager.Changed -= onTheme;
+        // The client suggestions stay open by themselves (see ClientSuggestPopup): close them when the
+        // window loses focus or this screen goes, so they never float over another program.
+        // Checked once the switch has settled: the touch keypad may take activation for a moment.
+        Window? host = null;
+        EventHandler closeSuggestions = (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (host?.IsActive == true) return;
+            ClientSuggestPopup.IsOpen = false;
+        }, DispatcherPriority.Background);
+        Loaded += (_, _) =>
+        {
+            ThemeManager.Changed += onTheme;
+            RenderCart();
+            host = Window.GetWindow(this);
+            if (host is not null) host.Deactivated += closeSuggestions;
+        };
+        Unloaded += (_, _) =>
+        {
+            ThemeManager.Changed -= onTheme;
+            ClientSuggestPopup.IsOpen = false;
+            if (host is not null) host.Deactivated -= closeSuggestions;
+        };
 
         _canAddPayment = _session.Can(Priv.Gestion.AddPayment);
         _canApplyDiscount = _session.Can(Priv.Gestion.ApplyDiscount);
@@ -280,6 +303,23 @@ public partial class VentesView : UserControl
         _scan = new ScanKeyCapture(SearchBox, autoCorrect: false);
 
         SubtitleText.Text = _session.Groupe?.Nom;
+        // A services shop without stock sells prestations: the catalogue says so.
+        if (_session.Groupe?.HidesStock == true)
+        {
+            SearchPlaceholder.Text = "🔍 Rechercher une prestation…";
+            EmptyText.Text = "Aucune prestation ne correspond à votre recherche.";
+
+            // Its sales are invoices for prestations: "Facturation" (same as the menu pill,
+            // PrivilegeEndpoints). Labels only - the data, privileges and accounting words stay.
+            HeaderTitleText.Text = "Facturation";
+            HeaderIconText.Text = ""; // Segoe MDL2 "Document": an invoice, not a shopping cart
+            NouvelleVenteTabText.Text = "＋ Nouvelle Facture";
+            ListeVentesTabText.Text = "Liste des Factures";
+            VenteSearchPlaceholder.Text = "🔍 N° facture, client ou vendeur…";
+            VenteSortNumeroItem.Content = "N° Facture";
+            VenteListEmptyText.Text = "Aucune facture trouvée.";
+            StatsEmptyText.Text = "Aucune facture sur cette période.";
+        }
         UpdateRemiseModeLabel();
         ExportVentesButton.Visibility = _canExportVentes ? Visibility.Visible : Visibility.Collapsed;
         GroupePaymentButton.Visibility = _canGroupePayment ? Visibility.Visible : Visibility.Collapsed;
@@ -345,6 +385,13 @@ public partial class VentesView : UserControl
             AvecFactureCheck.IsChecked = true;
             AvecFactureCheck.IsEnabled = false;
             FactureOnlyNotice.Visibility = Visibility.Visible;
+        }
+        else if (_session.Groupe?.ActivityType == ActivityTypes.Pharmacie)
+        {
+            // A pharmacie's counter prepares the facture and the caisse takes the money: Ventes
+            // opens on "Créer Facture". Only a default - who may take payment is still the
+            // privileges' decision, and the cashier can untick it.
+            AvecFactureCheck.IsChecked = true;
         }
 
         ClientNomBox.TextChanged += (_, _) =>
@@ -497,7 +544,7 @@ public partial class VentesView : UserControl
         CaisseAmountPanel.Visibility = _caisseStatus is null ? Visibility.Collapsed : Visibility.Visible;
         if (_caisseStatus is { } open)
         {
-            var venteLabel = open.TotalVentes > 1 ? "ventes" : "vente";
+            var venteLabel = (Facturation ? "facture" : "vente") + (open.TotalVentes > 1 ? "s" : "");
             // What the till holds now (fonds + encaissé − retraits), not just what sales brought in:
             // after a retrait the header must drop, or the cashier counts money that has left.
             var enCaisse = open.ExpectedCash + open.ExpectedMobile + open.ExpectedCarte;
@@ -583,7 +630,7 @@ public partial class VentesView : UserControl
         if (_canOpenCaisse)
         {
             var answer = MessageBox.Show(owner,
-                "Aucune caisse n'est ouverte. Voulez-vous ouvrir la caisse avant cette vente ?" + Environment.NewLine + Environment.NewLine +
+                $"Aucune caisse n'est ouverte. Voulez-vous ouvrir la caisse avant cette {Noun} ?" + Environment.NewLine + Environment.NewLine +
                 "Oui : ouvrir la caisse    Non : vendre sans caisse    Annuler : revenir",
                 "Caisse fermée", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (answer == MessageBoxResult.Cancel) return false;
@@ -592,7 +639,7 @@ public partial class VentesView : UserControl
         }
 
         return MessageBox.Show(owner,
-            "Aucune caisse n'est ouverte : cette vente ne sera comptée dans aucune caisse. Continuer ?",
+            $"Aucune caisse n'est ouverte : cette {Noun} ne sera comptée dans aucune caisse. Continuer ?",
             "Caisse fermée", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
     }
 
@@ -653,7 +700,8 @@ public partial class VentesView : UserControl
         var page = _products.Skip((_catalogPage - 1) * _catalogPageSize).Take(_catalogPageSize).ToList();
 
         var first = _products.Count == 0 ? 0 : (_catalogPage - 1) * _catalogPageSize + 1;
-        CatalogCountText.Text = $"{first}–{first + page.Count - (page.Count > 0 ? 1 : 0)} sur {_products.Count} produit(s)";
+        CatalogCountText.Text = $"{first}–{first + page.Count - (page.Count > 0 ? 1 : 0)} sur {_products.Count} "
+            + (_session.Groupe?.HidesStock == true ? "prestation(s)" : "produit(s)");
         CatalogPagerBar.Configure(_catalogPage, pageCount);
 
         var rows = new List<CatalogRow>(page.Count);
@@ -678,7 +726,9 @@ public partial class VentesView : UserControl
                 }
             }
 
-            rows.Add(new CatalogRow(product, thumbnail, TileShowPrice, TileShowQuantity));
+            rows.Add(new CatalogRow(product, thumbnail, TileShowPrice, TileShowQuantity && !IsPrestation(product),
+                Lonnii.Shared.Navigation.CategoryIcons.ForItem(
+                    _categories.FirstOrDefault(c => c.Id == product.CategoryId)?.Icon, IsPrestation(product), "🛒")));
         }
 
         ProductGrid.ItemsSource = rows;
@@ -984,6 +1034,17 @@ public partial class VentesView : UserControl
     /// or tops up a line per unit actually asked for (skipping whichever was left at zero).</summary>
     private void AddMixteToCart(ProductDto product)
     {
+        // Chosen on the product (Stock): one click adds one bottle, or one caisse, without asking.
+        if (product.VenteMixteMode is VenteMixteModes.Detail or VenteMixteModes.Gros)
+        {
+            var wasEmptyCart = _cart.Count == 0;
+            HideMessage();
+            AddMixteLine(product, 1, venteEnGros: product.VenteMixteMode == VenteMixteModes.Gros);
+            RenderCart();
+            AskLivraisonIfFirstItem(wasEmptyCart);
+            return;
+        }
+
         var dialog = new MixteQuantityDialog(product) { Owner = Window.GetWindow(this) };
         if (dialog.ShowDialog() != true) return;
         var wasEmpty = _cart.Count == 0;
@@ -1194,7 +1255,9 @@ public partial class VentesView : UserControl
 
     private bool FractionsEnabled => _receiptSettings?.FractionsEnabled == true;
 
-    private bool EmballagesSuivi => _receiptSettings?.EmballagesSuivi == true;
+    /// <summary>A services shop without stock sells no bottles or crates: no emballages in Ventes,
+    /// even if the setting was left on from an earlier activity.</summary>
+    private bool EmballagesSuivi => _receiptSettings?.EmballagesSuivi == true && _session.Groupe?.HidesStock != true;
 
     /// <summary>Returnable packaging this cart hands over: whole units of emballage products.</summary>
     private decimal EmballagesPris => _cart.Where(c => c.Product.EmballageRecuperable).Sum(CartEmballages);
@@ -1608,6 +1671,7 @@ public partial class VentesView : UserControl
     {
         UpdateMonnaieARendre();
         UpdateValidateEnabled();
+        SchedulePreview(); // the receipt shows the avoir
     }
 
     // --- Clients -----------------------------------------------------------------
@@ -1707,9 +1771,32 @@ public partial class VentesView : UserControl
         }
     }
 
-    private void ClientSuggest_MouseUp(object sender, MouseButtonEventArgs e)
+    // The row under the finger or pointer, not SelectedItem: on a touch till (POS mode, keypad open)
+    // a tap inside this popup often never selects the row before the finger lifts, so picking from
+    // the selection did nothing (user, 2026-11-30). Mouse, touch and pen all land here.
+    private void ClientSuggest_MouseUp(object sender, MouseButtonEventArgs e) => PickSuggestionAt(e.OriginalSource, e);
+
+    private void ClientSuggest_TouchUp(object sender, TouchEventArgs e) => PickSuggestionAt(e.OriginalSource, e);
+
+    /// <summary>Leaving the name / phone boxes for anything but the suggestions closes them (checked once
+    /// focus has settled: a tap on a name moves focus into the list first).</summary>
+    private void ClientBox_LostFocus(object sender, KeyboardFocusChangedEventArgs e) => Dispatcher.BeginInvoke(() =>
     {
-        if (ClientSuggestList.SelectedItem is ClientSuggestion pick) PickClient(pick.Client);
+        if (ClientNomBox.IsKeyboardFocusWithin || ClientTelephoneBox.IsKeyboardFocusWithin
+            || ClientSuggestList.IsKeyboardFocusWithin) return;
+        ClientSuggestPopup.IsOpen = false;
+    }, DispatcherPriority.Input);
+
+    private void ClientSuggest_StylusUp(object sender, StylusEventArgs e) => PickSuggestionAt(e.OriginalSource, e);
+
+    private void PickSuggestionAt(object source, RoutedEventArgs e)
+    {
+        var node = source as DependencyObject;
+        while (node is not null and not ListBoxItem) node = VisualTreeHelper.GetParent(node);
+        var pick = (node as ListBoxItem)?.DataContext as ClientSuggestion ?? ClientSuggestList.SelectedItem as ClientSuggestion;
+        if (pick is null) return;
+        e.Handled = true; // one pick per tap: touch, its promoted mouse and the pen do not each fire it
+        PickClient(pick.Client);
     }
 
     private void ClientSuggest_KeyDown(object sender, KeyEventArgs e)
@@ -1844,6 +1931,16 @@ public partial class VentesView : UserControl
     private bool TileShowPrice => _receiptSettings?.TileShowPrice ?? true;
     private bool TileShowQuantity => _receiptSettings?.TileShowQuantity ?? true;
 
+    /// <summary>A services shop's prestation: sold without stock, so its tile shows no "Qté : ∞".</summary>
+    /// <summary>A services shop without stock: "Ventes" reads "Facturation", a vente a facture.</summary>
+    private bool Facturation => _session.Groupe?.HidesStock == true;
+
+    /// <summary>"facture" in a Facturation shop, "vente" elsewhere - for sentences.</summary>
+    private string Noun => Facturation ? "facture" : "vente";
+
+    private bool IsPrestation(ProductDto product) =>
+        product.VenteLibre && _session.Groupe?.ActivityType == ActivityTypes.Services;
+
     private async Task RefreshReceiptSettingsAsync()
     {
         try
@@ -1857,9 +1954,9 @@ public partial class VentesView : UserControl
 
         // Tiles already on screen follow a change made in Configuration.
         if (ProductGrid.ItemsSource is List<CatalogRow> shown
-            && shown.Any(r => r.ShowPrice != TileShowPrice || r.ShowQuantity != TileShowQuantity))
+            && shown.Any(r => r.ShowPrice != TileShowPrice || r.ShowQuantity != (TileShowQuantity && !IsPrestation(r.Product))))
             ProductGrid.ItemsSource = shown
-                .Select(r => r with { ShowPrice = TileShowPrice, ShowQuantity = TileShowQuantity }).ToList();
+                .Select(r => r with { ShowPrice = TileShowPrice, ShowQuantity = TileShowQuantity && !IsPrestation(r.Product) }).ToList();
 
         var showRemise = ShowRemise;
         if (!showRemise) RemiseGlobaleBox.Text = string.Empty;
@@ -2063,9 +2160,12 @@ public partial class VentesView : UserControl
         }
         else
         {
+            // Same icon as the product's tile: its category's, 🤝 for a prestation, else the cart.
             thumb.Child = new TextBlock
             {
-                Text = "🛒", FontSize = 12,
+                Text = Lonnii.Shared.Navigation.CategoryIcons.ForItem(
+                    _categories.FirstOrDefault(c => c.Id == line.Product.CategoryId)?.Icon, IsPrestation(line.Product), "🛒"),
+                FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             };
         }
@@ -2418,7 +2518,7 @@ public partial class VentesView : UserControl
         PreviewTitleText.Text = facture ? "Aperçu de la facture" : "Aperçu du reçu";
         PreviewWarningText.Text = facture
             ? "Facture pas encore créée : cliquez sur « Créer Facture » pour l'enregistrer."
-            : "Pas encore payé : cliquez sur « Payer & Valider » pour encaisser et enregistrer la vente.";
+            : $"Pas encore payé : cliquez sur « Payer & Valider » pour encaisser et enregistrer la {Noun}.";
         PreviewHost.Content = ReceiptDocument.Build(PreviewData(facture), _receiptSettings,
             _session.ReceiptLogo, _session.ReceiptQrCode, _session.Groupe?.Nom ?? "Lonnii", forPrint: false);
     }
@@ -2457,8 +2557,8 @@ public partial class VentesView : UserControl
                 EmballagesPris: PreviewEmballages(true), EmballagesRendus: PreviewEmballages(false), ConsigneRendue: Pos(ch.ConsigneRendue), Rendus: PreviewRendus(),
                 EmballagesCredit: EmballagesSuivi && CreditCovered > 0 ? CreditCovered : null, EmballagesCreditRestant: PreviewCreditRestant(), EmballagesDusAvant: PreviewDusAvant())
             : new ReceiptData("Aperçu", now, Blank(ClientNomBox.Text), Blank(ClientTelephoneBox.Text), Blank(ClientEmailBox.Text),
-                me, me, lines, _currentTotal, _currentTotal - PreviewReste(), PreviewReste(),
-                PreviewReste() > 0 ? "partiel" : "paye", _modePaiement, 0m, false,
+                me, me, lines, _currentTotal, _currentTotal - PreviewReste() + PreviewAvoir(), PreviewReste(),
+                PreviewReste() > 0 ? "partiel" : "paye", _modePaiement, PreviewAvoir(), false,
                 PreviewPayments(now, me), tvaRate, tva, ServeurNom: SelectedServeurNom,
                 PrelevementRate: ch.Prelevement > 0 ? _receiptSettings?.PrelevementRate : null, PrelevementAmount: Pos(ch.Prelevement),
                 EffortGuerreAmount: Pos(ch.EffortGuerre), ConsigneAmount: Pos(ch.Consigne), LivraisonAmount: Pos(ch.Livraison),
@@ -2497,6 +2597,14 @@ public partial class VentesView : UserControl
     }
 
     /// <summary>What a short cash payment leaves owed (0 when paid in full or not cash).</summary>
+    /// <summary>"Monnaie en avoir": the change kept as an avoir, exactly as the sale will record
+    /// it (the whole amount handed over is paid, the excess becomes the avoir).</summary>
+    private decimal PreviewAvoir() =>
+        _modePaiement == "cash" && MontantRecuPanel.Visibility == Visibility.Visible
+        && MonnaieAvoirCheck.IsChecked == true
+        && Money.TryParse(MontantRecuBox.Text, out decimal recu) && recu > _currentTotal
+            ? recu - _currentTotal : 0m;
+
     private decimal PreviewReste()
     {
         if (_modePaiement == "mixte")
@@ -2512,7 +2620,7 @@ public partial class VentesView : UserControl
     /// <summary>One payment for a single method; for Paiement mixte, each non-zero part.</summary>
     private List<ReceiptPayment> PreviewPayments(DateTime now, string? me)
     {
-        if (_modePaiement != "mixte") return [new ReceiptPayment(_currentTotal - PreviewReste(), _modePaiement, now, me)];
+        if (_modePaiement != "mixte") return [new ReceiptPayment(_currentTotal - PreviewReste() + PreviewAvoir(), _modePaiement, now, me)];
         var (cash, mobile) = MixteSplit(_currentTotal);
         var parts = new List<ReceiptPayment>();
         if (cash > 0) parts.Add(new ReceiptPayment(cash, "cash", now, me));
@@ -2544,7 +2652,7 @@ public partial class VentesView : UserControl
     {
         ValidateButtonLabel.Text = AvecFactureCheck.IsChecked == true ? "Créer Facture"
             : VenteRapideCheck.IsChecked == true ? "Payer & Valider"
-            : "Valider la Vente";
+            : Facturation ? "Valider" : "Valider la Vente";
 
         PaymentModePanel.Visibility = VenteRapideCheck.IsChecked == true
             ? Visibility.Visible : Visibility.Collapsed;
@@ -2973,7 +3081,7 @@ public partial class VentesView : UserControl
     {
         if (_ventes.Count == 0)
         {
-            MessageBox.Show(Window.GetWindow(this), "Aucune vente à exporter.", "Exporter",
+            MessageBox.Show(Window.GetWindow(this), $"Aucune {Noun} à exporter.", "Exporter",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -3014,7 +3122,7 @@ public partial class VentesView : UserControl
         sb.Append($"Nombre total de ventes: {_ventes.Count}\n\n");
 
         sb.Append(string.Join(';',
-            "N° Vente", "Date", "Client", "Vendeur", "Montant Total", "Montant Payé",
+            Facturation ? "N° Facture" : "N° Vente", "Date", "Client", "Vendeur", "Montant Total", "Montant Payé",
             "Montant Restant", "Statut", "Mode de Paiement", "Motif Annulation"));
         sb.Append('\n');
 
@@ -3109,7 +3217,7 @@ public partial class VentesView : UserControl
     {
         IOrderedEnumerable<VenteListItemDto> sorted = _venteSortField switch
         {
-            "N° Vente" => _ventes.OrderBy(v => v.NumeroVente, StringComparer.CurrentCultureIgnoreCase),
+            "N° Vente" or "N° Facture" => _ventes.OrderBy(v => v.NumeroVente, StringComparer.CurrentCultureIgnoreCase),
             "Client" => _ventes.OrderBy(v => v.ClientNom, StringComparer.CurrentCultureIgnoreCase),
             "Montant Total" => _ventes.OrderBy(v => v.MontantTotal),
             "Restant" => _ventes.OrderBy(v => v.MontantRestant),
@@ -3217,7 +3325,13 @@ public partial class VentesView : UserControl
             VenteListHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
             var text = new TextBlock
             {
-                Text = label == "Vendeur" ? _sellerLabel : label, FontWeight = FontWeights.SemiBold, FontSize = 11,
+                Text = label switch
+                {
+                    "Vendeur" => _sellerLabel,
+                    "N° Vente" when Facturation => "N° Facture",
+                    _ => label,
+                },
+                FontWeight = FontWeights.SemiBold, FontSize = 11,
                 Margin = new Thickness(4, 0, 4, 0), TextTrimming = TextTrimming.CharacterEllipsis,
             };
             SetBrush(text, TextBlock.ForegroundProperty, "TextSecondary");
@@ -3891,7 +4005,7 @@ public partial class VentesView : UserControl
             StatsTilesPanel.Children.Add(BuildStatTile("Consigne Détenue",
                 Money.Format(stats.ConsigneEncaissee - stats.ConsigneRemboursee), "Accent"));
         }
-        StatsTilesPanel.Children.Add(BuildStatTile("Vente Moyenne", Money.Format(stats.VenteMoyenne), "TextPrimary"));
+        StatsTilesPanel.Children.Add(BuildStatTile(Facturation ? "Facture Moyenne" : "Vente Moyenne", Money.Format(stats.VenteMoyenne), "TextPrimary"));
         StatsTilesPanel.Children.Add(BuildStatTile("Ventes Payées", stats.VentesPayees.ToString(), "Success"));
         StatsTilesPanel.Children.Add(BuildStatTile("Paiements Partiels", stats.VentesPartielles.ToString(), "Warning"));
         StatsTilesPanel.Children.Add(BuildStatTile("En Attente", stats.VentesEnAttente.ToString(), "TextMuted"));
@@ -3930,10 +4044,11 @@ public partial class VentesView : UserControl
         // Répartition des Paiements
         var paymentSlices = new (string Label, decimal Value, SKColor Color)[]
         {
-            ("Espèces", stats.PaiementCash, CategoryPalette[0]),
-            ("Mobile Money", stats.PaiementMobile, CategoryPalette[1]),
-            ("Banque/Carte", stats.PaiementCarte, CategoryPalette[2]),
-            ("Autres", stats.PaiementAutres, CategoryPalette[4]),
+            // With the account each lands on in the grand livre (GrandLivre: cash -> 53, the rest -> 51).
+            ("Espèces (53 Caisse)", stats.PaiementCash, CategoryPalette[0]),
+            ("Mobile Money (51 Banque)", stats.PaiementMobile, CategoryPalette[1]),
+            ("Banque/Carte (51 Banque)", stats.PaiementCarte, CategoryPalette[2]),
+            ("Autres (51 Banque)", stats.PaiementAutres, CategoryPalette[4]),
         }.Where(p => p.Value > 0).ToList();
 
         PaymentEmptyText.Visibility = paymentSlices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -4148,14 +4263,26 @@ public partial class VentesView : UserControl
             // this app (Money.FormatPlain), computed with InvariantCulture so the "." it
             // starts from is predictable regardless of the machine's own locale.
             var percentText = percent.ToString("0.00", CultureInfo.InvariantCulture).Replace('.', ',');
+            // The amount matters more than the share (user, 2026-12-01): label, then the amount in bold
+            // with the percentage after it.
             var text = new TextBlock
             {
-                Text = $"{slice.Label} ({percentText}%)", FontSize = 12, TextWrapping = TextWrapping.Wrap,
-                VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
             };
+            text.Inlines.Add(new Run(slice.Label));
+            text.Inlines.Add(new LineBreak());
+            text.Inlines.Add(new Run(Money.Format(slice.Value)) { FontWeight = FontWeights.SemiBold });
+            var pct = new Run($"  ({percentText}%)");
+            pct.SetResourceReference(TextElement.ForegroundProperty, "TextSecondary");
+            text.Inlines.Add(pct);
             SetBrush(text, TextBlock.ForegroundProperty, "TextPrimary");
 
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+            // A DockPanel, not a horizontal StackPanel: that one gives the text endless width, so a long
+            // label ("Mobile Money (51 Banque)") was cut off instead of wrapping.
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
+            dot.VerticalAlignment = VerticalAlignment.Top;
+            dot.Margin = new Thickness(0, 4, 6, 0);
+            DockPanel.SetDock(dot, Dock.Left);
             row.Children.Add(dot);
             row.Children.Add(text);
             container.Children.Add(row);

@@ -1,6 +1,7 @@
 <Window x:Class="Lonnii.Client.Features.Bilan.BilanEcritureDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:common="clr-namespace:Lonnii.Client.Common"
         Title="Écriture"
         Width="480"
         SizeToContent="Height"
@@ -15,7 +16,7 @@
                 BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
             <StackPanel>
                 <TextBlock x:Name="HeaderText" Style="{StaticResource PageTitle}" />
-                <TextBlock Text="Une écriture ajuste le solde d'un compte du bilan (capital apporté, emprunt, banque…)."
+                <TextBlock Text="Un montant au débit d'un compte et au crédit d'un autre, sa contrepartie (ex. : vente encaissée = crédit 70 Ventes, débit 53 Caisse)."
                            Style="{StaticResource PageSubtitle}" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
@@ -38,9 +39,17 @@
 
         <StackPanel Margin="18,16">
             <TextBlock Text="Compte *" Style="{StaticResource FieldLabel}" />
-            <ComboBox x:Name="CompteCombo" MaxDropDownHeight="320" />
+            <ComboBox x:Name="CompteCombo" MaxDropDownHeight="320" common:ComboSearch.IsEnabled="True" />
             <TextBlock x:Name="CompteHint" Foreground="{DynamicResource TextMuted}" FontSize="11"
                        TextWrapping="Wrap" Margin="0,5,0,0" />
+
+            <!-- On 41 Clients / 40 Fournisseurs: optionally who the écriture is for (its 411xx / 401xx account). -->
+            <StackPanel x:Name="TiersPanel" Visibility="Collapsed" Margin="0,14,0,0">
+                <TextBlock x:Name="TiersLabel" Text="Client (facultatif)" Style="{StaticResource FieldLabel}" />
+                <ComboBox x:Name="TiersCombo" MaxDropDownHeight="320" common:ComboSearch.IsEnabled="True" />
+                <TextBlock x:Name="TiersHint" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                           TextWrapping="Wrap" Margin="0,5,0,0" />
+            </StackPanel>
 
             <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
@@ -74,6 +83,13 @@
                 </StackPanel>
             </Grid>
             <TextBlock x:Name="EffetText" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" FontWeight="SemiBold" />
+
+            <!-- Double entry: the same amount the other way on a second account (e.g. 512 Banque for a
+                 supplier paid by bank), so the écriture balances and shows on both in the grand livre. -->
+            <TextBlock Text="Compte de contrepartie" Style="{StaticResource FieldLabel}" Margin="0,14,0,4" />
+            <ComboBox x:Name="ContrepartieCombo" MaxDropDownHeight="320" common:ComboSearch.IsEnabled="True" />
+            <TextBlock x:Name="ContrepartieHint" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                       TextWrapping="Wrap" Margin="0,5,0,0" />
 
             <TextBlock Text="Référence" Style="{StaticResource FieldLabel}" Margin="0,14,0,4" />
             <TextBox x:Name="ReferenceBox" />

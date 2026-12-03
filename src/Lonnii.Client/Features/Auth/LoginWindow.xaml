@@ -73,7 +73,7 @@
                      appears when nothing answers, or when the user asks to change it. -->
                 <StackPanel x:Name="DiscoveryRow" Orientation="Horizontal">
                     <Ellipse x:Name="StatusDot" Width="10" Height="10" Margin="0,0,10,0"
-                             VerticalAlignment="Center" Fill="{DynamicResource Success}" />
+                             VerticalAlignment="Center" Fill="{DynamicResource Warning}" />
                     <TextBlock x:Name="DiscoveryText" VerticalAlignment="Center" TextWrapping="Wrap"
                                Foreground="{DynamicResource TextSecondary}" />
                 </StackPanel>
@@ -99,7 +99,7 @@
                 -->
                 <controls:RevealPasswordBox x:Name="PasswordBox" />
 
-                <TextBlock x:Name="ForgotPasswordLink" Margin="0,10,0,0" FontSize="12">
+                <TextBlock x:Name="ForgotPasswordLink" FontSize="12" Margin="0,10,0,0">
                     <Hyperlink Click="ForgotPassword_Click">Mot de passe oublié ?</Hyperlink>
                 </TextBlock>
 
@@ -136,7 +136,16 @@
             </StackPanel>
             </ScrollViewer>
 
-            <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right">
+            <DockPanel Grid.Row="3" LastChildFill="False">
+            <!-- Help even when signing in is the problem: opens RustDesk for the Lonnii team, after
+                 a confirmation. Kept low-key at the bottom, as most business apps do. -->
+            <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="12">
+                <Hyperlink Click="Assistance_Click" Foreground="{DynamicResource TextSecondary}"
+                           ToolTip="Un technicien Lonnii peut vous aider à distance sur cet ordinateur, avec votre accord">
+                    <Run Text="&#xE897;" FontFamily="Segoe MDL2 Assets" BaselineAlignment="Center" /><Run Text=" Besoin d'aide ?" />
+                </Hyperlink>
+            </TextBlock>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <TextBlock x:Name="BusyText" Text="Connexion…" Visibility="Collapsed"
                            VerticalAlignment="Center" Margin="0,0,12,0"
                            Foreground="{DynamicResource TextSecondary}" />
@@ -145,6 +154,7 @@
                 <Button x:Name="SignInButton" Content="Se connecter" IsDefault="True"
                         Style="{StaticResource PrimaryButton}" Click="SignIn_Click" />
             </StackPanel>
+            </DockPanel>
         </Grid>
 
         <!-- Away from the shop: switches to the Lonnii online server (remote access). Deliberately

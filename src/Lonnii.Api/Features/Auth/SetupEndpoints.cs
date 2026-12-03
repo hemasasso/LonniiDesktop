@@ -150,6 +150,10 @@ public static class SetupEndpoints
             // Kept so later licence refreshes and till registrations know where to call.
             LicenceServerUrl = serverUrl,
             LastLicenceCheckAt = activation.ActivatedAt,
+            // An existing shop reinstalled here keeps the activity it had; only a new one is asked.
+            DesktopActivityType = ActivityTypes.IsKnown(activation.ActivityType)
+                ? ActivityTypes.Normalize(activation.ActivityType) : null,
+            DesktopServicesStock = activation.ServicesStock,
         };
 
         if (knownUser is null)

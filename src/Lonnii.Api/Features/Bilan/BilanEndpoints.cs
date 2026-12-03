@@ -140,6 +140,8 @@ public static class BilanEndpoints
             .RequireGroupScope().RequirePrivilege(Priv.Gestion.ViewBilan);
         bilan.MapGet("/resultat", GetResultatAsync)
             .RequireGroupScope().RequirePrivilege(Priv.Gestion.ViewResultat);
+        bilan.MapGet("/grand-livre", GrandLivre.GetAsync)
+            .RequireGroupScope().RequirePrivilege(Priv.Gestion.ViewGrandLivre);
 
         bilan.MapPut("/stock-snapshot", SetStockSnapshotAsync)
             .RequireGroupScope().RequirePrivilege(Priv.Gestion.EditResultatDonnees);
@@ -170,8 +172,11 @@ public static class BilanEndpoints
 
     // --- Parametres ---
 
-    private static async Task<IResult> GetParametresAsync(GroupScope scope, LonniiDbContext db, CancellationToken ct) =>
-        Results.Ok(new ComptabiliteParametresDto(await LoadCalculAutomatiqueAsync(db, scope.GroupId, ct)));
+    private static async Task<IResult> GetParametresAsync(GroupScope scope, LonniiDbContext db, CancellationToken ct)
+    {
+        var p = await db.ComptabiliteParametres.AsNoTracking().FirstOrDefaultAsync(x => x.GroupId == scope.GroupId, ct);
+        return Results.Ok(new ComptabiliteParametresDto(p?.CalculAutomatique ?? true, p?.GrandLivreParVente ?? false));
+    }
 
     private static async Task<IResult> SaveParametresAsync(
         SaveComptabiliteParametresRequest request, GroupScope scope, LonniiDbContext db, CancellationToken ct)
@@ -184,10 +189,11 @@ public static class BilanEndpoints
         }
 
         parametres.CalculAutomatique = request.CalculAutomatique;
+        if (request.GrandLivreParVente is { } parVente) parametres.GrandLivreParVente = parVente;
         parametres.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
 
-        return Results.Ok(new ComptabiliteParametresDto(parametres.CalculAutomatique));
+        return Results.Ok(new ComptabiliteParametresDto(parametres.CalculAutomatique, parametres.GrandLivreParVente));
     }
 
     /// <summary>True (the default) until a group turns automatic calculation off - see
@@ -739,88 +745,64 @@ public static class BilanEndpoints
     }
 
     // --- Écritures ---
+    //
+    // Double entry (user, 2026-12-01): an écriture may name a compte de contrepartie. It is then
+    // written as two rows - the second (ContrepartieDeId = the first's id) with the same amount the
+    // other way - so every sum over the rows (Bilan, résultat, grand livre) sees both sides with no
+    // change of its own, and the pair is always written, edited and deleted as one.
+
+    /// <summary>An account an écriture goes on; <see cref="SousType"/> only for a bilan account (the tiers check).</summary>
+    private sealed record CibleEcriture(string Table, int Id, string Numero, string Libelle, string? SousType);
+
+    /// <summary>A checked request: its accounts, and the client / supplier with the side it goes on.</summary>
+    private sealed record PlanEcriture(CibleEcriture Compte, CibleEcriture? Contrepartie,
+        string? TiersType, string? TiersId, bool TiersSurContrepartie);
 
     private static async Task<IResult> ListEcrituresAsync(
         int? compteId, string? tableType, DateOnly? dateDebut, DateOnly? dateFin,
         GroupScope scope, LonniiDbContext db, CancellationToken ct)
     {
         var query = db.BilanEcritures.AsNoTracking().Where(e => e.GroupId == scope.GroupId);
-        if (compteId is { } c) query = query.Where(e => e.CompteId == c);
-        if (tableType is { Length: > 0 }) query = query.Where(e => e.TableType == tableType);
         if (dateDebut is { } debut) query = query.Where(e => e.DateEcriture >= debut);
         if (dateFin is { } fin) query = query.Where(e => e.DateEcriture <= fin);
+        var all = await query.ToListAsync(ct);
 
-        var rows = await query.ToListAsync(ct);
-        rows = rows.OrderByDescending(e => e.DateEcriture).ThenByDescending(e => e.CreatedAt).ToList();
+        // A double entry is listed once, on its first line, with its contrepartie beside it - and
+        // found by either of its two accounts.
+        var ids = all.Select(e => e.Id).ToHashSet();
+        var contreDe = all.Where(e => e.ContrepartieDeId is { } m && ids.Contains(m))
+            .GroupBy(e => e.ContrepartieDeId!.Value).ToDictionary(g => g.Key, g => g.First());
+        bool Matches(BilanEcriture e) =>
+            (compteId is not { } c || e.CompteId == c) && (tableType is not { Length: > 0 } || e.TableType == tableType);
 
-        // CompteId is a row of one of two tables depending on TableType - batch-loaded into
-        // its own dictionary each, since there is no single EF navigation across both.
-        var bilanIds = rows.Where(e => e.TableType != TablesCompte.Resultat).Select(e => e.CompteId).Distinct().ToList();
-        var resultatIds = rows.Where(e => e.TableType == TablesCompte.Resultat).Select(e => e.CompteId).Distinct().ToList();
-        var bilanComptes = await db.BilanComptes.AsNoTracking()
-            .Where(c => c.GroupId == scope.GroupId && bilanIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
-        var resultatComptes = await db.ResultatComptes.AsNoTracking()
-            .Where(c => c.GroupId == scope.GroupId && resultatIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
+        var rows = all
+            .Where(e => e.ContrepartieDeId is not { } m || !ids.Contains(m))
+            .Where(e => Matches(e) || (contreDe.TryGetValue(e.Id, out var contre) && Matches(contre)))
+            .OrderByDescending(e => e.DateEcriture).ThenByDescending(e => e.CreatedAt)
+            .ToList();
 
+        var comptes = await ComptesLookupAsync(db, scope.GroupId, ct);
+        var numeros = await NumerosAsync(db, scope.GroupId, ct);
         var names = await DisplayNamesAsync(db, rows.Select(e => e.CreatedBy), ct);
-        return Results.Ok(rows.Select(e =>
-        {
-            var (numero, libelle) = e.TableType == TablesCompte.Resultat
-                ? resultatComptes.TryGetValue(e.CompteId, out var rc) ? (rc.NumeroCompte, rc.Libelle) : (string.Empty, string.Empty)
-                : bilanComptes.TryGetValue(e.CompteId, out var bc) ? (bc.NumeroCompte, bc.Libelle) : (string.Empty, string.Empty);
-            return ToDto(e, numero, libelle, names);
-        }).ToList());
+        var tiers = await ComptesAuxiliaires.TiersLabelsAsync(db, scope.GroupId,
+            all.Where(e => e.TiersType is not null && e.TiersId is not null).Select(e => (e.TiersType!, e.TiersId!)), ct);
+        return Results.Ok(rows.Select(e => ToDto(e, contreDe.GetValueOrDefault(e.Id), comptes, names, tiers, numeros)).ToList());
     }
 
     private static async Task<IResult> CreateEcritureAsync(
         SaveBilanEcritureRequest request, GroupScope scope, LonniiDbContext db, CancellationToken ct)
     {
         if (ValidateEcriture(request) is { } error) return Results.BadRequest(new ApiError(error));
+        var (plan, refus) = await PlanAsync(db, scope.GroupId, request, ct);
+        if (plan is null) return refus!;
 
-        string numero, libelle;
-        if (request.TableType == TablesCompte.Resultat)
-        {
-            var compte = await db.ResultatComptes.FirstOrDefaultAsync(c => c.Id == request.CompteId && c.GroupId == scope.GroupId, ct);
-            if (compte is null) return Results.NotFound(new ApiError("Compte introuvable"));
-
-            var calculAutomatique = await LoadCalculAutomatiqueAsync(db, scope.GroupId, ct);
-            if (!EcritureEligible(compte, calculAutomatique))
-                return Results.BadRequest(new ApiError("Ce compte est alimenté automatiquement et ne prend pas d'écriture"));
-
-            compte.Solde = (compte.Solde ?? 0m) + request.MontantDebit - request.MontantCredit;
-            compte.UpdatedAt = DateTime.UtcNow;
-            (numero, libelle) = (compte.NumeroCompte, compte.Libelle);
-        }
-        else
-        {
-            var compte = await db.BilanComptes.FirstOrDefaultAsync(c => c.Id == request.CompteId && c.GroupId == scope.GroupId, ct);
-            if (compte is null) return Results.NotFound(new ApiError("Compte introuvable"));
-
-            // The stored running balance, kept in step as the source does.
-            compte.Solde = (compte.Solde ?? 0m) + request.MontantDebit - request.MontantCredit;
-            compte.UpdatedAt = DateTime.UtcNow;
-            (numero, libelle) = (compte.NumeroCompte, compte.Libelle);
-        }
-
-        var ecriture = new BilanEcriture
-        {
-            GroupId = scope.GroupId,
-            CompteId = request.CompteId,
-            TableType = request.TableType,
-            DateEcriture = request.DateEcriture,
-            Libelle = request.Libelle.Trim(),
-            MontantDebit = request.MontantDebit,
-            MontantCredit = request.MontantCredit,
-            Reference = Blank(request.Reference),
-            Notes = Blank(request.Notes),
-            CreatedBy = scope.UserId,
-        };
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var ecriture = new BilanEcriture { GroupId = scope.GroupId, CreatedBy = scope.UserId };
         db.BilanEcritures.Add(ecriture);
+        await WriteAsync(db, scope.GroupId, ecriture, null, request, plan, ct);
+        await tx.CommitAsync(ct);
 
-        await db.SaveChangesAsync(ct);
-
-        var names = await DisplayNamesAsync(db, [ecriture.CreatedBy], ct);
-        return Results.Ok(ToDto(ecriture, numero, libelle, names));
+        return Results.Ok(await DtoOfAsync(db, scope.GroupId, ecriture, ct));
     }
 
     private static async Task<IResult> UpdateEcritureAsync(
@@ -828,97 +810,172 @@ public static class BilanEndpoints
     {
         if (ValidateEcriture(request) is { } error) return Results.BadRequest(new ApiError(error));
 
-        var ecriture = await db.BilanEcritures.FirstOrDefaultAsync(e => e.Id == id && e.GroupId == scope.GroupId, ct);
+        var (ecriture, contre) = await PaireAsync(db, scope.GroupId, id, ct);
         if (ecriture is null) return Results.NotFound(new ApiError("Écriture introuvable"));
 
-        // Reverse the old entry on its old account - same table as it was posted to, which may
-        // not be the one the edit is moving it to.
-        if (ecriture.TableType == TablesCompte.Resultat)
-        {
-            var ancien = await db.ResultatComptes.FirstOrDefaultAsync(c => c.Id == ecriture.CompteId && c.GroupId == scope.GroupId, ct);
-            if (ancien is not null)
-            {
-                ancien.Solde = (ancien.Solde ?? 0m) - (ecriture.MontantDebit ?? 0m) + (ecriture.MontantCredit ?? 0m);
-                ancien.UpdatedAt = DateTime.UtcNow;
-            }
-        }
-        else
-        {
-            var ancien = await db.BilanComptes.FirstOrDefaultAsync(c => c.Id == ecriture.CompteId && c.GroupId == scope.GroupId, ct);
-            if (ancien is not null)
-            {
-                ancien.Solde = (ancien.Solde ?? 0m) - (ecriture.MontantDebit ?? 0m) + (ecriture.MontantCredit ?? 0m);
-                ancien.UpdatedAt = DateTime.UtcNow;
-            }
-        }
+        var (plan, refus) = await PlanAsync(db, scope.GroupId, request, ct);
+        if (plan is null) return refus!;
 
-        string numero, libelle;
-        if (request.TableType == TablesCompte.Resultat)
-        {
-            var nouveau = await db.ResultatComptes.FirstOrDefaultAsync(c => c.Id == request.CompteId && c.GroupId == scope.GroupId, ct);
-            if (nouveau is null) return Results.NotFound(new ApiError("Compte introuvable"));
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // Take the old entry off its old accounts (the tables it was posted to, which the edit may change).
+        await AjusterSoldeAsync(db, scope.GroupId, ecriture.TableType, ecriture.CompteId,
+            -((ecriture.MontantDebit ?? 0m) - (ecriture.MontantCredit ?? 0m)), ct);
+        if (contre is not null)
+            await AjusterSoldeAsync(db, scope.GroupId, contre.TableType, contre.CompteId,
+                -((contre.MontantDebit ?? 0m) - (contre.MontantCredit ?? 0m)), ct);
 
-            var calculAutomatique = await LoadCalculAutomatiqueAsync(db, scope.GroupId, ct);
-            if (!EcritureEligible(nouveau, calculAutomatique))
-                return Results.BadRequest(new ApiError("Ce compte est alimenté automatiquement et ne prend pas d'écriture"));
+        await WriteAsync(db, scope.GroupId, ecriture, contre, request, plan, ct);
+        await tx.CommitAsync(ct);
 
-            nouveau.Solde = (nouveau.Solde ?? 0m) + request.MontantDebit - request.MontantCredit;
-            nouveau.UpdatedAt = DateTime.UtcNow;
-            (numero, libelle) = (nouveau.NumeroCompte, nouveau.Libelle);
-        }
-        else
-        {
-            var nouveau = await db.BilanComptes.FirstOrDefaultAsync(c => c.Id == request.CompteId && c.GroupId == scope.GroupId, ct);
-            if (nouveau is null) return Results.NotFound(new ApiError("Compte introuvable"));
-
-            nouveau.Solde = (nouveau.Solde ?? 0m) + request.MontantDebit - request.MontantCredit;
-            nouveau.UpdatedAt = DateTime.UtcNow;
-            (numero, libelle) = (nouveau.NumeroCompte, nouveau.Libelle);
-        }
-
-        ecriture.CompteId = request.CompteId;
-        ecriture.TableType = request.TableType;
-        ecriture.DateEcriture = request.DateEcriture;
-        ecriture.Libelle = request.Libelle.Trim();
-        ecriture.MontantDebit = request.MontantDebit;
-        ecriture.MontantCredit = request.MontantCredit;
-        ecriture.Reference = Blank(request.Reference);
-        ecriture.Notes = Blank(request.Notes);
-
-        await db.SaveChangesAsync(ct);
-
-        var names = await DisplayNamesAsync(db, [ecriture.CreatedBy], ct);
-        return Results.Ok(ToDto(ecriture, numero, libelle, names));
+        return Results.Ok(await DtoOfAsync(db, scope.GroupId, ecriture, ct));
     }
 
     private static async Task<IResult> DeleteEcritureAsync(
         int id, GroupScope scope, LonniiDbContext db, CancellationToken ct)
     {
-        var ecriture = await db.BilanEcritures.FirstOrDefaultAsync(e => e.Id == id && e.GroupId == scope.GroupId, ct);
+        var (ecriture, contre) = await PaireAsync(db, scope.GroupId, id, ct);
         if (ecriture is null) return Results.NotFound(new ApiError("Écriture introuvable"));
 
-        if (ecriture.TableType == TablesCompte.Resultat)
+        foreach (var e in new[] { ecriture, contre }.OfType<BilanEcriture>())
         {
-            var compte = await db.ResultatComptes.FirstOrDefaultAsync(c => c.Id == ecriture.CompteId && c.GroupId == scope.GroupId, ct);
-            if (compte is not null)
-            {
-                compte.Solde = (compte.Solde ?? 0m) - (ecriture.MontantDebit ?? 0m) + (ecriture.MontantCredit ?? 0m);
-                compte.UpdatedAt = DateTime.UtcNow;
-            }
+            await AjusterSoldeAsync(db, scope.GroupId, e.TableType, e.CompteId,
+                -((e.MontantDebit ?? 0m) - (e.MontantCredit ?? 0m)), ct);
+            db.BilanEcritures.Remove(e);
+        }
+        await db.SaveChangesAsync(ct);
+        return Results.Ok();
+    }
+
+    /// <summary>The écriture <paramref name="id"/> as a whole entry: its first line and, for a double
+    /// entry, its contrepartie - whichever of the two lines was asked for.</summary>
+    private static async Task<(BilanEcriture? Ecriture, BilanEcriture? Contre)> PaireAsync(
+        LonniiDbContext db, string groupId, int id, CancellationToken ct)
+    {
+        var row = await db.BilanEcritures.FirstOrDefaultAsync(e => e.Id == id && e.GroupId == groupId, ct);
+        if (row is null) return (null, null);
+        var first = row.ContrepartieDeId is { } m
+            ? await db.BilanEcritures.FirstOrDefaultAsync(e => e.Id == m && e.GroupId == groupId, ct) ?? row
+            : row;
+        var contre = await db.BilanEcritures.FirstOrDefaultAsync(
+            e => e.GroupId == groupId && e.ContrepartieDeId == first.Id && e.Id != first.Id, ct);
+        return (first, contre);
+    }
+
+    /// <summary>Checks the request's accounts and its client / supplier; null and the refusal when wrong.</summary>
+    private static async Task<(PlanEcriture? Plan, IResult? Refus)> PlanAsync(
+        LonniiDbContext db, string groupId, SaveBilanEcritureRequest r, CancellationToken ct)
+    {
+        var calculAutomatique = await LoadCalculAutomatiqueAsync(db, groupId, ct);
+        var (compte, refus) = await CibleAsync(db, groupId, r.TableType, r.CompteId, calculAutomatique, "Ce compte", ct);
+        if (compte is null) return (null, refus);
+
+        CibleEcriture? contre = null;
+        if (r.ContrepartieCompteId is { } contreId)
+        {
+            var table = string.IsNullOrWhiteSpace(r.ContrepartieTableType) ? TablesCompte.Bilan : r.ContrepartieTableType;
+            if (table is not (TablesCompte.Bilan or TablesCompte.Resultat))
+                return (null, Results.BadRequest(new ApiError("Type de table invalide pour la contrepartie")));
+            if (table == compte.Table && contreId == compte.Id)
+                return (null, Results.BadRequest(new ApiError("Le compte de contrepartie doit être un autre compte.")));
+            (contre, refus) = await CibleAsync(db, groupId, table, contreId, calculAutomatique, "Le compte de contrepartie", ct);
+            if (contre is null) return (null, refus);
+        }
+
+        if (string.IsNullOrWhiteSpace(r.TiersType) || string.IsNullOrWhiteSpace(r.TiersId))
+            return (new PlanEcriture(compte, contre, null, null, false), null);
+
+        // On the account itself when it is 41 / 40, else on the contrepartie when that one is.
+        var (tiersError, type, id) = await ComptesAuxiliaires.CheckTiersAsync(db, groupId, compte.SousType, r.TiersType, r.TiersId, ct);
+        if (tiersError is null) return (new PlanEcriture(compte, contre, type, id, false), null);
+        if (contre is not null)
+        {
+            var (contreError, contreType, contreTiers) = await ComptesAuxiliaires.CheckTiersAsync(
+                db, groupId, contre.SousType, r.TiersType, r.TiersId, ct);
+            if (contreError is null) return (new PlanEcriture(compte, contre, contreType, contreTiers, true), null);
+        }
+        return (null, Results.BadRequest(new ApiError(tiersError)));
+    }
+
+    private static async Task<(CibleEcriture? Cible, IResult? Refus)> CibleAsync(
+        LonniiDbContext db, string groupId, string table, int id, bool calculAutomatique, string quel, CancellationToken ct)
+    {
+        if (table == TablesCompte.Resultat)
+        {
+            var r = await db.ResultatComptes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id && c.GroupId == groupId, ct);
+            if (r is null) return (null, Results.NotFound(new ApiError("Compte introuvable")));
+            if (!EcritureEligible(r, calculAutomatique))
+                return (null, Results.BadRequest(new ApiError($"{quel} est alimenté automatiquement et ne prend pas d'écriture")));
+            return (new CibleEcriture(TablesCompte.Resultat, r.Id, r.NumeroCompte, r.Libelle, null), null);
+        }
+        var b = await db.BilanComptes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id && c.GroupId == groupId, ct);
+        if (b is null) return (null, Results.NotFound(new ApiError("Compte introuvable")));
+        return (new CibleEcriture(TablesCompte.Bilan, b.Id, b.NumeroCompte, b.Libelle, b.SousType), null);
+    }
+
+    /// <summary>Writes the entry (and its contrepartie, added, kept or removed) and posts both amounts on
+    /// the accounts' stored running balance, kept in step as the source does.</summary>
+    private static async Task WriteAsync(
+        LonniiDbContext db, string groupId, BilanEcriture ecriture, BilanEcriture? contre,
+        SaveBilanEcritureRequest r, PlanEcriture plan, CancellationToken ct)
+    {
+        ecriture.CompteId = plan.Compte.Id;
+        ecriture.TableType = plan.Compte.Table;
+        ecriture.DateEcriture = r.DateEcriture;
+        ecriture.Libelle = r.Libelle.Trim();
+        ecriture.MontantDebit = r.MontantDebit;
+        ecriture.MontantCredit = r.MontantCredit;
+        ecriture.Reference = Blank(r.Reference);
+        ecriture.Notes = Blank(r.Notes);
+        ecriture.TiersType = plan.TiersSurContrepartie ? null : plan.TiersType;
+        ecriture.TiersId = plan.TiersSurContrepartie ? null : plan.TiersId;
+        ecriture.ContrepartieDeId = null;
+        await AjusterSoldeAsync(db, groupId, ecriture.TableType, ecriture.CompteId, r.MontantDebit - r.MontantCredit, ct);
+        await db.SaveChangesAsync(ct); // the first line's id, for a new entry
+
+        if (plan.Contrepartie is not { } cible)
+        {
+            if (contre is not null) db.BilanEcritures.Remove(contre);
         }
         else
         {
-            var compte = await db.BilanComptes.FirstOrDefaultAsync(c => c.Id == ecriture.CompteId && c.GroupId == scope.GroupId, ct);
-            if (compte is not null)
+            if (contre is null)
             {
-                compte.Solde = (compte.Solde ?? 0m) - (ecriture.MontantDebit ?? 0m) + (ecriture.MontantCredit ?? 0m);
-                compte.UpdatedAt = DateTime.UtcNow;
+                contre = new BilanEcriture { GroupId = groupId, CreatedBy = ecriture.CreatedBy };
+                db.BilanEcritures.Add(contre);
+            }
+            contre.CompteId = cible.Id;
+            contre.TableType = cible.Table;
+            contre.DateEcriture = ecriture.DateEcriture;
+            contre.Libelle = ecriture.Libelle;
+            contre.MontantDebit = r.MontantCredit;
+            contre.MontantCredit = r.MontantDebit;
+            contre.Reference = ecriture.Reference;
+            contre.Notes = ecriture.Notes;
+            contre.TiersType = plan.TiersSurContrepartie ? plan.TiersType : null;
+            contre.TiersId = plan.TiersSurContrepartie ? plan.TiersId : null;
+            contre.ContrepartieDeId = ecriture.Id;
+            await AjusterSoldeAsync(db, groupId, cible.Table, cible.Id, r.MontantCredit - r.MontantDebit, ct);
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task AjusterSoldeAsync(
+        LonniiDbContext db, string groupId, string table, int compteId, decimal delta, CancellationToken ct)
+    {
+        if (delta == 0) return;
+        if (table == TablesCompte.Resultat)
+        {
+            if (await db.ResultatComptes.FirstOrDefaultAsync(c => c.Id == compteId && c.GroupId == groupId, ct) is { } r)
+            {
+                r.Solde = (r.Solde ?? 0m) + delta;
+                r.UpdatedAt = DateTime.UtcNow;
             }
         }
-
-        db.BilanEcritures.Remove(ecriture);
-        await db.SaveChangesAsync(ct);
-        return Results.Ok();
+        else if (await db.BilanComptes.FirstOrDefaultAsync(c => c.Id == compteId && c.GroupId == groupId, ct) is { } b)
+        {
+            b.Solde = (b.Solde ?? 0m) + delta;
+            b.UpdatedAt = DateTime.UtcNow;
+        }
     }
 
     private static string? ValidateEcriture(SaveBilanEcritureRequest r)
@@ -932,6 +989,50 @@ public static class BilanEndpoints
         return null;
     }
 
+    /// <summary>Number and label of any account of the shop, by table and id.</summary>
+    private static async Task<Func<string, int, (string Numero, string Libelle)>> ComptesLookupAsync(
+        LonniiDbContext db, string groupId, CancellationToken ct)
+    {
+        var bilan = await db.BilanComptes.AsNoTracking().Where(c => c.GroupId == groupId)
+            .ToDictionaryAsync(c => c.Id, c => (c.NumeroCompte, c.Libelle), ct);
+        var resultat = await db.ResultatComptes.AsNoTracking().Where(c => c.GroupId == groupId)
+            .ToDictionaryAsync(c => c.Id, c => (c.NumeroCompte, c.Libelle), ct);
+        return (table, id) => (table == TablesCompte.Resultat ? resultat : bilan).TryGetValue(id, out var c)
+            ? c : (string.Empty, string.Empty);
+    }
+
+    private static async Task<BilanEcritureDto> DtoOfAsync(
+        LonniiDbContext db, string groupId, BilanEcriture ecriture, CancellationToken ct)
+    {
+        var contre = await db.BilanEcritures.AsNoTracking()
+            .FirstOrDefaultAsync(e => e.GroupId == groupId && e.ContrepartieDeId == ecriture.Id && e.Id != ecriture.Id, ct);
+        var tiersRow = ecriture.TiersType is not null ? ecriture : contre;
+        var tiers = await ComptesAuxiliaires.TiersLabelsAsync(db, groupId,
+            tiersRow is { TiersType: { } t, TiersId: { } i } ? [(t, i)] : [], ct);
+        return ToDto(ecriture, contre, await ComptesLookupAsync(db, groupId, ct),
+            await DisplayNamesAsync(db, [ecriture.CreatedBy], ct), tiers, await NumerosAsync(db, groupId, ct));
+    }
+
+    /// <summary>
+    /// N° d'écriture (user, 2026-12-01): 1, 2, 3… in date order over the shop's écritures, one number per
+    /// entry - both lines of a double entry share it - so there are no gaps where a contrepartie line or
+    /// a deleted écriture took an id. Keyed by the entry's first row id (ContrepartieDeId ?? Id).
+    /// An écriture dated earlier than others moves them up one, as in a journal kept in date order.
+    /// </summary>
+    internal static async Task<Dictionary<int, int>> NumerosAsync(LonniiDbContext db, string groupId, CancellationToken ct)
+    {
+        var rows = await db.BilanEcritures.AsNoTracking()
+            .Where(e => e.GroupId == groupId)
+            .Select(e => new { e.Id, e.ContrepartieDeId, e.DateEcriture })
+            .ToListAsync(ct);
+        var ids = rows.Select(r => r.Id).ToHashSet();
+        return rows
+            .Where(r => r.ContrepartieDeId is not { } m || !ids.Contains(m))
+            .OrderBy(r => r.DateEcriture).ThenBy(r => r.Id)
+            .Select((r, i) => (r.Id, Numero: i + 1))
+            .ToDictionary(x => x.Id, x => x.Numero);
+    }
+
     // --- Mapping ---
 
     private static BilanCompteDto ToDto(BilanCompte c, decimal manuel, decimal auto) => new(
@@ -943,10 +1044,23 @@ public static class BilanEndpoints
         R(manuel), R(auto), R(manuel + auto));
 
     private static BilanEcritureDto ToDto(
-        BilanEcriture e, string numeroCompte, string compteLibelle, IReadOnlyDictionary<string, string> names) => new(
-        e.Id, e.CompteId, numeroCompte, compteLibelle,
-        e.DateEcriture, e.Libelle, e.MontantDebit ?? 0m, e.MontantCredit ?? 0m, e.Reference, e.Notes,
-        names.TryGetValue(e.CreatedBy, out var name) ? name : null, e.TableType);
+        BilanEcriture e, BilanEcriture? contre, Func<string, int, (string Numero, string Libelle)> comptes,
+        IReadOnlyDictionary<string, string> names, IReadOnlyDictionary<(string Type, string Id), string> tiers,
+        IReadOnlyDictionary<int, int> numeros)
+    {
+        var (numero, libelle) = comptes(e.TableType, e.CompteId);
+        // The client / supplier sits on whichever line is 41 / 40.
+        var t = e.TiersType is not null ? e : contre?.TiersType is not null ? contre : e;
+        (string Numero, string Libelle)? contreCompte = contre is null ? null : comptes(contre.TableType, contre.CompteId);
+        return new BilanEcritureDto(
+            e.Id, e.CompteId, numero, libelle,
+            e.DateEcriture, e.Libelle, e.MontantDebit ?? 0m, e.MontantCredit ?? 0m, e.Reference, e.Notes,
+            names.TryGetValue(e.CreatedBy, out var name) ? name : null, e.TableType,
+            t.TiersType, t.TiersId,
+            t.TiersType is not null && t.TiersId is not null && tiers.TryGetValue((t.TiersType, t.TiersId), out var label) ? label : null,
+            contre?.CompteId, contre?.TableType, contreCompte?.Numero, contreCompte?.Libelle,
+            numeros.GetValueOrDefault(e.ContrepartieDeId ?? e.Id));
+    }
 
     private static decimal R(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 

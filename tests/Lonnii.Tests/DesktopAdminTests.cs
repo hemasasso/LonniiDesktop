@@ -6,6 +6,7 @@ using System.Text.Json;
 using Lonnii.Api.Features.Admin;
 using Lonnii.Data;
 using Lonnii.Data.Entities;
+using Lonnii.Shared.Contracts;
 using Lonnii.Shared.Security;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;

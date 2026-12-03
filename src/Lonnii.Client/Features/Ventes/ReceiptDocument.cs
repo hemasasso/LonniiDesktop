@@ -982,7 +982,7 @@ public sealed class ReceiptDocument
     private static bool IsBoxed((string Label, string Value, Brush? Brush, bool Emphasis) row) =>
         row.Emphasis || row.Label is "MONTANT PAYÉ" or "ACOMPTE VERSÉ" or "RESTE À PAYER" or "AVOIR CLIENT";
 
-    /// <summary>"Emballages de 12 : (1 cs (Cast)) prise" / "... Rendus" - one column per size in
+    /// <summary>"Emballages de 12 : (1 Cast) prise" / "... Rendus" - one column per size in
     /// this sale, then the credit / what is left to bring back.</summary>
     private StackPanel EmballagesBlock(IReadOnlyList<ReceiptData.EmballageColumn> columns, string? note)
     {
@@ -1106,13 +1106,16 @@ public sealed class ReceiptDocument
 
         FrameworkElement SignatureBox(string label, Thickness margin)
         {
-            var stack = new StackPanel { Width = W(160, 120), Margin = margin };
-            stack.Children.Add(Text(label, ReceiptTypography.Scale(9, _size), FontWeights.SemiBold, Faint));
+            // Lowered a little, blank room to sign or stamp, then a line to sign on with the label
+            // under it. Kept close to the old height (label + 30): taller pushed short reçus onto a 2nd page.
+            var stack = new StackPanel { Width = W(160, 120), Margin = new Thickness(margin.Left, margin.Top + 8, margin.Right, margin.Bottom) };
             stack.Children.Add(new Border
             {
-                // Blank room to sign/stamp, no line: a line pushed short reçus onto a 2nd page.
-                Height = 30, Margin = new Thickness(0, 3, 0, 0),
+                Height = 34, BorderBrush = Faint, BorderThickness = new Thickness(0, 0, 0, 1),
             });
+            var caption = Text(label, ReceiptTypography.Scale(9, _size), FontWeights.SemiBold, Faint, TextAlignment.Center);
+            caption.Margin = new Thickness(0, 3, 0, 0);
+            stack.Children.Add(caption);
             return stack;
         }
     }
@@ -1151,41 +1154,45 @@ public sealed class ReceiptDocument
             brush: Faint, align: TextAlignment.Center, margin: new Thickness(0, 2, 0, 0)));
     }
 
-    /// <summary>Client, seller and cashier lines. False when all three are switched off, so
-    /// the caller does not draw a separator around nothing.</summary>
+    /// <summary>Client, seller, serveur and cashier, side by side on one line (user, 2026-11-30): each a
+    /// column with its label small above the name - first on the left, last on the right. False when
+    /// all are switched off, so the caller does not draw a separator around nothing.</summary>
     private bool AddPeople(StackPanel s)
     {
-        var added = false;
-        var size = ReceiptTypography.Body(_size);
+        var people = new List<(string Label, string Value)>();
 
         if (Show(ReceiptSections.Client))
         {
             var client = string.IsNullOrWhiteSpace(_data.ClientNom) ? "N/A"
                 : string.IsNullOrWhiteSpace(_data.ClientTelephone) ? _data.ClientNom
                 : $"{_data.ClientNom} ({_data.ClientTelephone})";
-            s.Children.Add(Row("Client:", client, size, valueWeight: FontWeights.SemiBold));
-            added = true;
+            people.Add(("Client", client));
         }
-
         if (Show(ReceiptSections.Seller) && !string.IsNullOrWhiteSpace(_data.VendeurNom))
-        {
-            s.Children.Add(Row($"{_settings.SellerLabel}:", PersonName.Abbreviate(_data.VendeurNom), size, valueWeight: FontWeights.SemiBold));
-            added = true;
-        }
-
+            people.Add((_settings.SellerLabel, PersonName.Abbreviate(_data.VendeurNom)));
         if (ShowsServeur)
-        {
-            s.Children.Add(Row($"{_settings.ServeurLabel}:", _data.ServeurNom!, size, valueWeight: FontWeights.SemiBold));
-            added = true;
-        }
-
+            people.Add((_settings.ServeurLabel, _data.ServeurNom!));
         if (ShowsCashier)
-        {
-            s.Children.Add(Row("Caissier:", PersonName.Abbreviate(_data.CaissierNom), size, valueWeight: FontWeights.SemiBold));
-            added = true;
-        }
+            people.Add(("Caissier", PersonName.Abbreviate(_data.CaissierNom)));
 
-        return added;
+        if (people.Count == 0) return false;
+
+        var size = ReceiptTypography.Body(_size);
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 3) };
+        for (var i = 0; i < people.Count; i++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var align = people.Count == 1 || i == 0 ? TextAlignment.Left
+                : i == people.Count - 1 ? TextAlignment.Right : TextAlignment.Center;
+            var cell = new StackPanel { Margin = new Thickness(i == 0 ? 0 : 4, 0, i == people.Count - 1 ? 0 : 4, 0) };
+            cell.Children.Add(Text(people[i].Label, ReceiptTypography.Meta(_size), brush: Muted, align: align));
+            var value = Text(people[i].Value, size, FontWeights.SemiBold, align: align);
+            value.TextWrapping = TextWrapping.Wrap;
+            cell.Children.Add(value);
+            Place(grid, i, cell);
+        }
+        s.Children.Add(grid);
+        return true;
     }
 
     private void AddTotals(StackPanel s, Thickness totalPadding)

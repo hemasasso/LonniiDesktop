@@ -438,6 +438,8 @@ public class LonniiDbContext(DbContextOptions<LonniiDbContext> options) : DbCont
             // The database default matters as much as the CLR one: rows that exist before this
             // column was added, on either provider, must read back as approved.
             e.Property(x => x.ApprovalStatus).HasDefaultValue(Lonnii.Shared.Security.ApprovalStatuses.Approved).HasMaxLength(20);
+            // Null until a new espace's admin chooses (see the migration for older rows).
+            e.Property(x => x.DesktopActivityType).HasMaxLength(20);
             e.HasIndex(x => x.IdUserAdmin);
             e.HasOne(x => x.Admin)
                 .WithMany()
@@ -578,11 +580,13 @@ public class LonniiDbContext(DbContextOptions<LonniiDbContext> options) : DbCont
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.GroupId);
+            e.Property(x => x.CompteNumero).HasMaxLength(20);
         });
 
         b.Entity<Product>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Property(x => x.VenteMixteMode).HasMaxLength(10);
             e.HasIndex(x => x.GroupId);
             e.HasIndex(x => new { x.GroupId, x.Sku }).IsUnique().HasFilter("sku IS NOT NULL");
             e.HasIndex(x => new { x.GroupId, x.Barcode }).IsUnique().HasFilter("barcode IS NOT NULL");
@@ -678,6 +682,7 @@ public class LonniiDbContext(DbContextOptions<LonniiDbContext> options) : DbCont
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.GroupId);
+            e.Property(x => x.CompteNumero).HasMaxLength(20);
         });
 
         b.Entity<EmballageRetour>(e =>
@@ -814,9 +819,12 @@ public class LonniiDbContext(DbContextOptions<LonniiDbContext> options) : DbCont
         b.Entity<BilanEcriture>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Property(x => x.TiersType).HasMaxLength(20);
+            e.Property(x => x.TiersId).HasMaxLength(64);
             e.HasIndex(x => x.GroupId);
             e.HasIndex(x => x.CompteId);
             e.HasIndex(x => x.DateEcriture);
+            e.HasIndex(x => x.ContrepartieDeId);
             // CompteId is a row of bilan_comptes or resultat_comptes depending on TableType -
             // two different tables, so no single EF/DB foreign key can express it. The
             // endpoints load and validate the account themselves before every write.

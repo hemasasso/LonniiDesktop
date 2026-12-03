@@ -75,7 +75,7 @@ public sealed record ReceiptData(
     }
 
     /// <summary>One column of the A4/A5 emballages block: "Emballages de 12 :" with what was
-    /// taken and brought back of that size, e.g. "(1 cs (Cast), 1/4 cs (Braf))".</summary>
+    /// taken and brought back of that size, e.g. "(1 Cast, 1/4 Braf)".</summary>
     public sealed record EmballageColumn(string Header, string Pris, string Rendus);
 
     /// <summary>The emballages block by size - only the sizes in this sale - plus a note for the
@@ -94,11 +94,13 @@ public sealed record ReceiptData(
             n = n.Length > 4 ? n[..4] : n;
             return char.ToUpper(n[0]) + n[1..].ToLower();
         }
-        string Parts(IEnumerable<(decimal Count, string? Name)> parts, string abbr)
+        // "(2 Braf, 1 Castel)": the count and the product, no unit initials - the column header
+        // already says "Casiers de 16" (user, 2026-11-30: "2 cr (Braf)" read badly).
+        string Parts(IEnumerable<(decimal Count, string? Name)> parts)
         {
             var list = parts.Where(p => p.Count > 0).GroupBy(p => Short(p.Name))
-                .Select(g => g.Key.Length > 0 ? $"{SaleCharges.CountLabel(g.Sum(p => p.Count))} {abbr} ({g.Key})"
-                                               : $"{SaleCharges.CountLabel(g.Sum(p => p.Count))} {abbr}")
+                .Select(g => g.Key.Length > 0 ? $"{SaleCharges.CountLabel(g.Sum(p => p.Count))} {g.Key}"
+                                               : SaleCharges.CountLabel(g.Sum(p => p.Count)))
                 .ToList();
             return list.Count == 0 ? "(0)" : $"({string.Join(", ", list)})";
         }
@@ -112,13 +114,12 @@ public sealed record ReceiptData(
             // Each product keeps its own display unit; when a size's products share one it heads the
             // column, otherwise the generic "emballage" does (a sale may mix caisses and casiers).
             var unit = UnitForLines(lines.Where(l => (l.Contenance is > 0 ? l.Contenance : null) == size));
-            var abbr = unit == "caisse" ? "cs" : unit.Length <= 3 ? unit : $"{unit[0]}{unit[^1]}";
             var plural = unit.EndsWith('s') || unit.EndsWith('x') ? unit : unit + "s";
             var header = char.ToUpper(plural[0]) + plural[1..];
             return new EmballageColumn(
                 size is { } n ? $"{header} de {n} :" : $"{header} :",
-                Parts(lines.Where(l => (l.Contenance is > 0 ? l.Contenance : null) == size).Select(l => (l.Emballages, (string?)l.Name)), abbr),
-                Parts(rendus.Where(r => (r.Contenance is > 0 ? r.Contenance : null) == size).Select(r => (r.Quantite, (string?)r.NomProduit)), abbr));
+                Parts(lines.Where(l => (l.Contenance is > 0 ? l.Contenance : null) == size).Select(l => (l.Emballages, (string?)l.Name))),
+                Parts(rendus.Where(r => (r.Contenance is > 0 ? r.Contenance : null) == size).Select(r => (r.Quantite, (string?)r.NomProduit))));
         }).ToList();
 
         // The rest of the story in one line: credit used, what is left to bring back, credit left.

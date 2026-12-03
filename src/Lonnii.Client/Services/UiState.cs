@@ -58,8 +58,7 @@ public sealed class ScreenState
 public static class UiState
 {
     private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Lonnii", "ui-state.json");
+        Lonnii.Client.Services.ClientPaths.Root, "ui-state.json");
 
     private static Dictionary<string, ScreenState>? _all;
 

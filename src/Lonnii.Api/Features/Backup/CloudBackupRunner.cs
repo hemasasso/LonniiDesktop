@@ -105,7 +105,7 @@ public sealed class CloudBackupRunner(
 
             // Catches up a rename made while the server could not be reached. Never fails the
             // backup: an older server has no such address.
-            try { await client.PutNameAsync(groupe.Nom, groupe.Color, ct); }
+            try { await client.PutNameAsync(groupe, ct); }
             catch (CloudBackupException e)
             {
                 logger.LogWarning("Nom de {GroupId} non envoyé au serveur Lonnii : {Message}", groupId, e.Message);
@@ -179,7 +179,7 @@ public sealed class CloudBackupRunner(
         {
             // A context of its own: merging clears what it tracks, and this pass's state row (the
             // epoch above all) must survive to be saved at the end.
-            using var scope = scopes.CreateScope();
+            await using var scope = scopes.CreateAsyncScope();
             var accounts = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
 
             client.For(groupe.LicenceServerUrl!, groupe.Id, state.DeviceId!, state.DeviceToken!, state.Epoch);
@@ -207,7 +207,7 @@ public sealed class CloudBackupRunner(
 
         try
         {
-            using var scope = scopes.CreateScope();
+            await using var scope = scopes.CreateAsyncScope();
             var accounts = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
 
             client.For(groupe!.LicenceServerUrl!, groupId, state!.DeviceId!, state.DeviceToken!, state.Epoch);
@@ -239,7 +239,7 @@ public sealed class CloudBackupRunner(
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
 
             client.For(groupe!.LicenceServerUrl!, groupId, state!.DeviceId!, state.DeviceToken!, state.Epoch);
-            await client.PutNameAsync(groupe.Nom, groupe.Color, timeout.Token);
+            await client.PutNameAsync(groupe, timeout.Token);
             return true;
         }
         catch (Exception e) when (!ct.IsCancellationRequested)

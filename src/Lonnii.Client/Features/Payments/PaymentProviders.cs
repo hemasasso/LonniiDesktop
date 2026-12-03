@@ -188,8 +188,7 @@ public sealed class PaymentProviderSettings
 public static class PaymentSettingsStore
 {
     private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Lonnii", "payment-providers.json");
+        Lonnii.Client.Services.ClientPaths.Root, "payment-providers.json");
 
     /// <summary>Provider id → its accounts.</summary>
     public static Dictionary<string, List<PaymentProviderSettings>> Load()

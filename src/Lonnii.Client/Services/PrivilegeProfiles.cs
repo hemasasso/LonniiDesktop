@@ -114,17 +114,18 @@ public static class PrivilegeProfiles
         // écriture, manage the chart of accounts, edit résultat données) are never included,
         // same reason PrivilegeDialog locks their checkbox: the resolver ignores a grant of
         // those for anyone but the Admin Général.
-        new("Comptable", "saisit les écritures : amortissements et bilan", new HashSet<string>
+        new("Comptable", "tient la comptabilité : amortissements, bilan, résultat, grand livre, plan comptable", new HashSet<string>
         {
             Priv.Gestion.ViewAmortissement, Priv.Gestion.AddImmobilisation, Priv.Gestion.EditImmobilisation,
             Priv.Gestion.CederImmobilisation, Priv.Gestion.ExportAmortissement,
             Priv.Gestion.ViewBilan, Priv.Gestion.AddBilanEcriture, Priv.Gestion.EditBilanEcriture,
-            Priv.Gestion.ExportBilan, Priv.Gestion.ViewResultat,
+            Priv.Gestion.DeleteBilanEcriture, Priv.Gestion.ManageBilanComptes, Priv.Gestion.EditResultatDonnees,
+            Priv.Gestion.ExportBilan, Priv.Gestion.ViewResultat, Priv.Gestion.ViewGrandLivre,
         }, Additive: true),
         new("Financier", "consulte et exporte marges, bilan, amortissements et charges", new HashSet<string>
         {
             Priv.Gestion.ViewMarges, Priv.Gestion.ExportMarges,
-            Priv.Gestion.ViewBilan, Priv.Gestion.ViewResultat, Priv.Gestion.ExportBilan,
+            Priv.Gestion.ViewBilan, Priv.Gestion.ViewResultat, Priv.Gestion.ExportBilan, Priv.Gestion.ViewGrandLivre,
             Priv.Gestion.ViewAmortissement, Priv.Gestion.ExportAmortissement,
             Priv.Gestion.ViewCharges, Priv.Gestion.ViewChargesAnalytics, Priv.Gestion.ExportCharges,
         }, Additive: true),

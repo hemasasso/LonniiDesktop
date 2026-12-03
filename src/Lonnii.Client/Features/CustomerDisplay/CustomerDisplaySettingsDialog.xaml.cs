@@ -69,6 +69,7 @@ public partial class CustomerDisplaySettingsDialog : Window
         IdleQrCheck.IsChecked = s.IdleShowQr;
         IdleCompanyCheck.IsChecked = s.IdleShowCompany;
         (s.IdleMediaRight ? MediaRightRadio : MediaLeftRadio).IsChecked = true;
+        MediaWhileSellingCheck.IsChecked = s.IdleMediaWhileSelling;
         IdleTitleBox.Text = s.IdleTitle ?? string.Empty;
         IdleMessageBox.Text = s.IdleMessage ?? string.Empty;
         _idleMediaPath = s.IdleMediaPath;
@@ -124,6 +125,7 @@ public partial class CustomerDisplaySettingsDialog : Window
             IdleShowQr = IdleQrCheck.IsChecked == true,
             IdleShowCompany = IdleCompanyCheck.IsChecked == true,
             IdleMediaRight = MediaRightRadio.IsChecked == true,
+            IdleMediaWhileSelling = MediaWhileSellingCheck.IsChecked == true,
             IdleTitle = IdleTitleBox.Text.Trim(),
             IdleMessage = string.IsNullOrWhiteSpace(IdleMessageBox.Text) ? null : IdleMessageBox.Text.Trim(),
             IdleMediaPath = _idleMediaPath,

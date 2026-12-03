@@ -10,8 +10,8 @@ namespace Lonnii.Client.Features.Ventes;
 
 /// <summary>
 /// The shop's serveurs (or whatever it calls them - the window takes the label from
-/// Paramètres Reçu et Facture). Add, rename, deactivate; never delete, since past sales
-/// keep the name. Anyone who sells may add a name; renaming and deactivating need
+/// Paramètres Reçu et Facture). Add, rename, deactivate, delete - past sales keep the name
+/// on their own row either way. Anyone who sells may add a name; the rest needs
 /// "Gérer les clients", as on the server.
 /// </summary>
 public partial class ServeurManagerDialog : Window
@@ -41,7 +41,7 @@ public partial class ServeurManagerDialog : Window
         Title = TitleText.Text = labelPlural;
         EmptyTitle.Text = $"Aucun {label.ToLower(French)}";
         if (!_canManage)
-            ToggleActiveButton.ToolTip = "Nécessite le privilège « Gérer les clients »";
+            ToggleActiveButton.ToolTip = DeleteButton.ToolTip = "Nécessite le privilège « Gérer les clients »";
 
         Loaded += async (_, _) =>
         {
@@ -78,6 +78,7 @@ public partial class ServeurManagerDialog : Window
         var serveur = Selected;
         ToggleActiveButton.IsEnabled = _canManage && serveur is not null;
         ToggleActiveButton.Content = serveur?.IsActive == false ? "Activer" : "Désactiver";
+        DeleteButton.IsEnabled = _canManage && serveur is not null;
 
         // Selecting a row loads it into the form for renaming - only for someone allowed to.
         if (serveur is not null && _canManage) StartEdit(serveur);
@@ -147,6 +148,28 @@ public partial class ServeurManagerDialog : Window
         finally
         {
             SaveButton.IsEnabled = true;
+        }
+    }
+
+    private async void Delete_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selected is not { } s) return;
+
+        var confirm = MessageBox.Show(this,
+            $"Supprimer « {s.Nom} » de la liste ?\n\nLes ventes déjà faites gardent ce nom sur le reçu et dans les statistiques.",
+            $"Supprimer le {_label.ToLower(French)}", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
+        {
+            await _session.Api.DeleteServeurAsync(s.Id);
+            ServeurGrid.SelectedItem = null;
+            ResetForm();
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            ErrorText.Text = ex.Message;
         }
     }
 

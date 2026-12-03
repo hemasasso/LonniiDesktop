@@ -33,6 +33,11 @@ public interface ILicenceServer
     Task<LicenceRefreshResponse> RefreshAsync(string baseUrl, LicenceRefreshRequest request, CancellationToken ct) =>
         throw new NotSupportedException();
 
+    /// <summary>Tells the server who is working at the shop right now (dashboard "Temps réel").
+    /// Throws <see cref="ActivationRefusedException"/> on refusal or when unreachable.</summary>
+    Task ReportPresenceAsync(string baseUrl, PresenceReportRequest request, CancellationToken ct) =>
+        throw new NotSupportedException();
+
     /// <summary>Asks the server to register a new shop and email the owner a code.</summary>
     Task<RegistrationStartResponse> RegistrationStartAsync(
         string baseUrl, RegistrationStartRequest request, CancellationToken ct) =>
@@ -86,6 +91,25 @@ public sealed class HttpLicenceServer(HttpClient http, ILogger<HttpLicenceServer
             "Impossible de joindre le serveur Lonnii. Connectez cet ordinateur à Internet " +
             "pour renouveler la licence.",
             request, ct);
+
+    public async Task ReportPresenceAsync(string baseUrl, PresenceReportRequest request, CancellationToken ct)
+    {
+        // A minute-by-minute hint: no retries, no warning in the log when the shop is offline.
+        HttpResponseMessage response;
+        try
+        {
+            response = await http.PostAsJsonAsync($"{baseUrl.TrimEnd('/')}/api/licence/presence", request, ct);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            throw new ActivationRefusedException("Serveur Lonnii injoignable.");
+        }
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new ActivationRefusedException("Présence refusée par le serveur Lonnii.", response.StatusCode);
+        }
+    }
 
     public Task<RegistrationStartResponse> RegistrationStartAsync(
         string baseUrl, RegistrationStartRequest request, CancellationToken ct) =>

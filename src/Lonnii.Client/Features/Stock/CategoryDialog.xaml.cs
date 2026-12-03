@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Lonnii.Client.Services;
 using Lonnii.Shared.Contracts;
+using Lonnii.Shared.Navigation;
 using Microsoft.Win32;
 
 namespace Lonnii.Client.Features.Stock;
@@ -14,6 +15,7 @@ public partial class CategoryDialog : Window
     private readonly AppSession _session;
     private readonly CategoryDto? _existing;
     private string? _selectedColor;
+    private string? _selectedIcon;
 
     /// <summary>The accent colours already used across the app's own navigation, offered as swatches.</summary>
     private static readonly string[] Palette =
@@ -56,12 +58,16 @@ public partial class CategoryDialog : Window
 
             NameBox.Text = existing.Name;
             DescriptionBox.Text = existing.Description ?? string.Empty;
-            IconBox.Text = existing.Icon ?? string.Empty;
+            // A word typed in the old free-text field shows as its closest preset; an unknown one is kept
+            // as it is unless another icon is picked.
+            _selectedIcon = CategoryIcons.Resolve(existing.Icon) ?? existing.Icon;
             ActiveCheck.IsChecked = existing.IsActive;
             SelectColor(existing.Color ?? Palette[0]);
 
             RemovePhotoButton.Visibility = existing.ImageUrl is null ? Visibility.Collapsed : Visibility.Visible;
         }
+
+        BuildIconGrid();
 
         Loaded += async (_, _) => { NameBox.Focus(); NameBox.SelectAll(); await LoadExistingPhotoAsync(); };
     }
@@ -106,6 +112,47 @@ public partial class CategoryDialog : Window
                     : Brushes.Transparent;
             }
         }
+    }
+
+    /// <summary>"Aucune" first, then every preset (CategoryIcons) - click one to choose it.</summary>
+    private void BuildIconGrid()
+    {
+        IconPanel.Children.Clear();
+        IconPanel.Children.Add(IconTile(null, "Aucune icône"));
+        foreach (var preset in CategoryIcons.Presets)
+            IconPanel.Children.Add(IconTile(preset.Emoji, preset.Label));
+        HighlightIcon();
+    }
+
+    private Border IconTile(string? emoji, string label)
+    {
+        var tile = new Border
+        {
+            Width = 36, Height = 36, Margin = new Thickness(0, 0, 6, 6),
+            CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(2),
+            Cursor = System.Windows.Input.Cursors.Hand, ToolTip = label, Tag = emoji,
+            Child = new TextBlock
+            {
+                Text = emoji ?? "∅", FontSize = emoji is null ? 15 : 18,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        tile.SetResourceReference(Border.BackgroundProperty, "SurfaceAlt");
+        tile.MouseLeftButtonUp += (_, _) => { _selectedIcon = emoji; HighlightIcon(); };
+        return tile;
+    }
+
+    private void HighlightIcon()
+    {
+        foreach (var child in IconPanel.Children)
+        {
+            if (child is not Border tile) continue;
+            if ((string?)tile.Tag == _selectedIcon) tile.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            else tile.BorderBrush = Brushes.Transparent;
+        }
+
+        IconChosenText.Text = _selectedIcon is null ? "Aucune"
+            : CategoryIcons.Presets.FirstOrDefault(p => p.Emoji == _selectedIcon)?.Label ?? _selectedIcon;
     }
 
     private async Task LoadExistingPhotoAsync()
@@ -183,7 +230,7 @@ public partial class CategoryDialog : Window
             Name: name,
             Description: Blank(DescriptionBox.Text),
             Color: _selectedColor,
-            Icon: Blank(IconBox.Text),
+            Icon: Blank(_selectedIcon),
             IsActive: ActiveCheck.IsChecked != false);
 
         DialogResult = true;

@@ -34,8 +34,7 @@ public static class DeviceIdentity
     private const string Salt = "lonnii-device-v1";
 
     private static readonly string FallbackPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Lonnii", "device-id");
+        Lonnii.Client.Services.ClientPaths.Root, "device-id");
 
     private static string? _cached;
 

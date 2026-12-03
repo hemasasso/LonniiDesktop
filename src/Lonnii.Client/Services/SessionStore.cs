@@ -10,8 +10,7 @@ namespace Lonnii.Client.Services;
 public static class SessionStore
 {
     private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Lonnii", "session.bin");
+        Lonnii.Client.Services.ClientPaths.Root, "session.bin");
 
     public static void Clear()
     {

@@ -28,6 +28,26 @@ public class NightUpdateTests
         Assert.False(NightUpdate.ShouldInstall(At(2), Idle, saleInProgress: false, remote: true, lastAttempt: null));
     }
 
+    // --- The main computer's server, for when nobody left the app open (1.0.30) ------------------
+
+    private static readonly DateTime Utc = new(2026, 12, 3, 3, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void The_server_installs_at_night_when_the_app_is_closed_and_the_shop_is_quiet()
+    {
+        Assert.True(NightUpdate.ServerShouldInstall(At(3), Utc, appOpenHere: false, lastSaleAt: Utc.AddHours(-5), lastAttempt: null));
+        Assert.True(NightUpdate.ServerShouldInstall(At(3), Utc, false, lastSaleAt: null, lastAttempt: null));
+    }
+
+    [Fact]
+    public void The_server_leaves_it_to_the_open_app_and_never_installs_by_day_or_after_a_recent_sale()
+    {
+        Assert.False(NightUpdate.ServerShouldInstall(At(3), Utc, appOpenHere: true, Utc.AddHours(-5), null));
+        Assert.False(NightUpdate.ServerShouldInstall(At(14), Utc, false, Utc.AddHours(-5), null));
+        Assert.False(NightUpdate.ServerShouldInstall(At(3), Utc, false, lastSaleAt: Utc.AddMinutes(-20), lastAttempt: null));
+        Assert.False(NightUpdate.ServerShouldInstall(At(3), Utc, false, Utc.AddHours(-5), lastAttempt: At(1, 30)));
+    }
+
     [Fact]
     public void A_failed_try_waits_for_the_next_night()
     {

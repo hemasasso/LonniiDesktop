@@ -210,6 +210,8 @@ if (!databaseOptions.IsPostgres)
     builder.Services.AddHostedService<Lonnii.Api.Features.Print.PrintRelayService>();
     // And fetches new versions of the app for itself and its tills - online espaces only.
     builder.Services.AddHostedService<Lonnii.Api.Features.Updates.UpdateService>();
+    // And installs it by itself at night when nobody left the app open (the app does it when it is open).
+    builder.Services.AddHostedService<Lonnii.Api.Features.Updates.NightInstallService>();
     // And renews its espaces' licences every hour, whether or not anyone has the app open.
     builder.Services.AddHostedService<Lonnii.Api.Features.Licensing.LicenceRenewalService>();
     // And tells our server who is working at the shop right now, for the dashboard's "Temps réel".

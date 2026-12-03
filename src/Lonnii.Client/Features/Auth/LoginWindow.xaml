@@ -99,9 +99,20 @@
                 -->
                 <controls:RevealPasswordBox x:Name="PasswordBox" />
 
-                <TextBlock x:Name="ForgotPasswordLink" FontSize="12" Margin="0,10,0,0">
-                    <Hyperlink Click="ForgotPassword_Click">Mot de passe oublié ?</Hyperlink>
-                </TextBlock>
+                <!-- Forgotten password on the left, help on the right of the same line (user, 2026-12-03). -->
+                <DockPanel Margin="0,10,0,0" LastChildFill="False">
+                    <TextBlock x:Name="ForgotPasswordLink" DockPanel.Dock="Left" FontSize="12">
+                        <Hyperlink Click="ForgotPassword_Click">Mot de passe oublié ?</Hyperlink>
+                    </TextBlock>
+                    <!-- Help even when signing in is the problem: a Lonnii technician helps from afar,
+                         after a confirmation. -->
+                    <TextBlock DockPanel.Dock="Right" FontSize="12">
+                        <Hyperlink Click="Assistance_Click"
+                                   ToolTip="Un technicien Lonnii peut vous aider à distance sur cet ordinateur, avec votre accord">
+                            <Run Text="Besoin d'aide ?" />
+                        </Hyperlink>
+                    </TextBlock>
+                </DockPanel>
 
                 <!-- Shown only when the host has no account yet. -->
                 <Border x:Name="SetupPanel" Visibility="Collapsed" Margin="0,16,0,0"
@@ -137,14 +148,6 @@
             </ScrollViewer>
 
             <DockPanel Grid.Row="3" LastChildFill="False">
-            <!-- Help even when signing in is the problem: opens RustDesk for the Lonnii team, after
-                 a confirmation. Kept low-key at the bottom, as most business apps do. -->
-            <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="12">
-                <Hyperlink Click="Assistance_Click" Foreground="{DynamicResource TextSecondary}"
-                           ToolTip="Un technicien Lonnii peut vous aider à distance sur cet ordinateur, avec votre accord">
-                    <Run Text="&#xE897;" FontFamily="Segoe MDL2 Assets" BaselineAlignment="Center" /><Run Text=" Besoin d'aide ?" />
-                </Hyperlink>
-            </TextBlock>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <TextBlock x:Name="BusyText" Text="Connexion…" Visibility="Collapsed"
                            VerticalAlignment="Center" Margin="0,0,12,0"

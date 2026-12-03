@@ -19,6 +19,23 @@ public static class NightUpdate
     /// <summary>One try per night: a failing install is not retried every few minutes until morning.</summary>
     public static readonly TimeSpan RetryAfter = TimeSpan.FromHours(6);
 
+    /// <summary>The shop has had no sale for this long before the server installs by itself.</summary>
+    public static readonly TimeSpan QuietShopNeeded = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// The main computer's Lonnii server installing by itself (1.0.30), for when nobody left the app
+    /// open. With the app open on that computer it never does: the app's own night install handles it,
+    /// knowing whether someone is at the keyboard, and reopens the app afterwards. Otherwise: at night,
+    /// with no sale in the shop for an hour (a till left open just reconnects after the restart), once.
+    /// </summary>
+    /// <param name="lastSaleAt">The shop's latest sale (UTC), any espace on this computer; null if none.</param>
+    public static bool ServerShouldInstall(DateTime localNow, DateTime utcNow, bool appOpenHere, DateTime? lastSaleAt,
+        DateTime? lastAttempt) =>
+        !appOpenHere
+        && localNow.Hour >= FromHour && localNow.Hour < ToHour
+        && (lastSaleAt is null || utcNow - lastSaleAt.Value >= QuietShopNeeded)
+        && (lastAttempt is null || localNow - lastAttempt.Value >= RetryAfter);
+
     /// <param name="localNow">The computer's own clock (the shop's time).</param>
     /// <param name="idle">Time since the last keyboard or mouse input on this computer.</param>
     /// <param name="lastAttempt">When this app last tried a night install, if it did.</param>

@@ -144,12 +144,31 @@ public static class UpdateInstallEndpoints
                 statusCode: StatusCodes.Status403Forbidden);
         }
 
-        if (UpdateEndpoints.Read(paths) is not { } manifest)
-            return Results.Json(new ApiError("Aucune mise à jour disponible."), statusCode: StatusCodes.Status404NotFound);
+        var (manifest, status, error) = await StartAsync(paths, launcher, logger, ct);
+        return manifest is not null && error is null
+            ? Results.Accepted(value: manifest)
+            : Results.Json(new ApiError(error!), statusCode: status);
+    }
 
-        var running = typeof(UpdateInstallEndpoints).Assembly.GetName().Version?.ToString(3);
-        if (!manifest.IsNewerThan(running))
-            return Results.Json(new ApiError("Ce serveur est déjà à jour."), statusCode: StatusCodes.Status409Conflict);
+    /// <summary>The version waiting in the updates folder, when it is newer than this server; else null.</summary>
+    public static UpdateManifest? Waiting(UpdatePaths paths) =>
+        UpdateEndpoints.Read(paths) is { } manifest && manifest.IsNewerThan(RunningVersion) ? manifest : null;
+
+    private static string? RunningVersion => typeof(UpdateInstallEndpoints).Assembly.GetName().Version?.ToString(3);
+
+    /// <summary>
+    /// Copies, checks and launches the waiting installer as SYSTEM - for "Installer maintenant" and for
+    /// the night install (<see cref="NightInstallService"/>) alike. Returns the manifest launched, or the
+    /// HTTP status and message saying why not.
+    /// </summary>
+    internal static async Task<(UpdateManifest? Manifest, int Status, string? Error)> StartAsync(
+        UpdatePaths paths, IUpdateLauncher launcher, ILogger logger, CancellationToken ct)
+    {
+        if (UpdateEndpoints.Read(paths) is not { } manifest)
+            return (null, StatusCodes.Status404NotFound, "Aucune mise à jour disponible.");
+
+        if (!manifest.IsNewerThan(RunningVersion))
+            return (null, StatusCodes.Status409Conflict, "Ce serveur est déjà à jour.");
 
         // The updates folder sits in ProgramData, where an ordinary Windows account may be able to
         // write. The file SYSTEM runs is a copy beside this program, which only administrators can
@@ -165,17 +184,16 @@ public static class UpdateInstallEndpoints
             || !string.Equals(await UpdateManifest.HashFileAsync(copy, ct), manifest.Sha256, StringComparison.OrdinalIgnoreCase))
         {
             File.Delete(copy);
-            return Results.Json(new ApiError("Le fichier de mise à jour est endommagé. Réessayez plus tard."),
-                statusCode: StatusCodes.Status409Conflict);
+            return (null, StatusCodes.Status409Conflict, "Le fichier de mise à jour est endommagé. Réessayez plus tard.");
         }
 
         if (launcher.Launch(copy, Path.Combine(paths.Directory, "install.log")) is { } error)
         {
             logger.LogWarning("Mise à jour {Version} non lancée : {Error}", manifest.Version, error);
-            return Results.Json(new ApiError(error), statusCode: StatusCodes.Status503ServiceUnavailable);
+            return (null, StatusCodes.Status503ServiceUnavailable, error);
         }
 
         logger.LogInformation("Mise à jour {Version} lancée", manifest.Version);
-        return Results.Accepted(value: manifest);
+        return (manifest, StatusCodes.Status202Accepted, null);
     }
 }

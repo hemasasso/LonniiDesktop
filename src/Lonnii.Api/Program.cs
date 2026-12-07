@@ -197,6 +197,8 @@ builder.Services.AddSingleton(new Lonnii.Api.Features.Platform.NoticeRelay(dataD
 // WhatsApp payment reminders through Meta, billed per reminder (only used on our server: a shop's computer asks it).
 builder.Services.AddSingleton(new Lonnii.Api.Features.Reminders.WhatsAppReminderStore(dataDirectory));
 builder.Services.AddSingleton<Lonnii.Api.Features.Reminders.IWhatsAppSender, Lonnii.Api.Features.Reminders.MetaWhatsAppSender>();
+builder.Services.AddSingleton<Lonnii.Api.Features.Reminders.ISmsSender, Lonnii.Api.Features.Reminders.OrangeSmsSender>();
+builder.Services.AddHttpClient(Lonnii.Api.Features.Reminders.OrangeSmsSender.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(20));
 builder.Services.AddSingleton<Lonnii.Api.Features.Reminders.WhatsAppReminderService>();
 builder.Services.AddHttpClient(Lonnii.Api.Features.Reminders.MetaWhatsAppSender.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(20));
 // The yearly subscription paid from the app, through Lonnii's own LigdiCash account (only used on our server).

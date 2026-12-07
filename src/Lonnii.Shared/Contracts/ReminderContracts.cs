@@ -25,9 +25,32 @@ public sealed record ShopReminderStatus(
     decimal AmountThisMonth,
     decimal Credit,
     DateTime? ActivatedAt,
-    string? ActivatedBy);
+    string? ActivatedBy,
+    string Channel = ReminderChannels.WhatsApp,
+    bool WhatsAppAvailable = true,
+    bool SmsAvailable = false,
+    decimal PricePerSms = 0m);
 
-public sealed record ShopReminderActivationRequest(bool Activated, ReminderRules? Rules, string? By);
+/// <param name="Channel">How the shop's reminders go out (<see cref="ReminderChannels"/>); null keeps its choice.</param>
+public sealed record ShopReminderActivationRequest(bool Activated, ReminderRules? Rules, string? By, string? Channel = null);
+
+/// <summary>How a shop's automatic reminders go out: WhatsApp (Meta), SMS (Orange), or WhatsApp with SMS when
+/// WhatsApp can't deliver (the client has no WhatsApp).</summary>
+public static class ReminderChannels
+{
+    public const string WhatsApp = "whatsapp";
+    public const string Sms = "sms";
+    public const string WhatsAppThenSms = "whatsapp_sms";
+
+    public static bool IsKnown(string? channel) => channel is WhatsApp or Sms or WhatsAppThenSms;
+
+    public static string Label(string? channel) => channel switch
+    {
+        Sms => "SMS",
+        WhatsAppThenSms => "WhatsApp, sinon SMS",
+        _ => "WhatsApp",
+    };
+}
 
 /// <param name="ClientKey">The shop's own key for the client (client id, or name for one only on sales): the
 /// spacing between two reminders is counted per key.</param>
@@ -70,7 +93,8 @@ public static class PhoneNumbers
 
 /// <summary>One reminder in the shop's monthly log, as our server keeps it for the bill.</summary>
 public sealed record ReminderLogEntryDto(
-    DateTime At, string ClientKey, string Nom, string Number, decimal ResteDu, string Outcome, decimal Price, string? Error);
+    DateTime At, string ClientKey, string Nom, string Number, decimal ResteDu, string Outcome, decimal Price, string? Error,
+    string Channel = ReminderChannels.WhatsApp);
 
 public sealed record ReminderLogDto(string Month, IReadOnlyList<ReminderLogEntryDto> Entries);
 

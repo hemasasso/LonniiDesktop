@@ -43,6 +43,18 @@ public static class ReminderEndpoints
                 Results.Ok(store.SaveSettings(request, DashboardAdminAuth.AdminId(admin), DateTime.UtcNow)))
             .RequireDashboardSuperAdmin();
         group.MapPost("/whatsapp/test", TestAsync).RequireDashboardSuperAdmin();
+        group.MapPost("/whatsapp/test-sms", async (WhatsAppTestRequest request, WhatsAppReminderStore store, ISmsSender sms, CancellationToken ct) =>
+            {
+                var settings = store.Settings;
+                if (string.IsNullOrEmpty(settings.SmsAuthorization) || string.IsNullOrEmpty(settings.SmsSenderAddress))
+                    return Results.BadRequest(new ApiError("Renseignez l'Authorization header et l'adresse d'envoi Orange, puis enregistrez."));
+                if (PhoneNumbers.International(request.Telephone) is not { } number)
+                    return Results.BadRequest(new ApiError("Numéro de téléphone invalide."));
+                // Not billed to anyone: Lonnii's own test.
+                var result = await sms.SendSmsAsync(settings, number, WhatsAppReminderService.SmsText("Awa", 12_500m, "Boutique test Lonnii"), ct);
+                return Results.Ok(new WhatsAppTestResponse(result.Ok, result.MessageId, result.Error));
+            })
+            .RequireDashboardSuperAdmin();
 
         group.MapGet("/whatsapp/shops", ShopsAsync).RequireDashboardPermission(Platform.PlatformEndpoints.ViewPermission);
         group.MapPut("/whatsapp/shops/{id}", (string id, WhatsAppShopUpdate request, WhatsAppReminderStore store) =>
@@ -138,7 +150,7 @@ public static class ReminderEndpoints
             .ThenBy(r => r.ShopName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
-        return Results.Ok(new WhatsAppShopsResponse(m, store.Configured(store.Settings), store.Settings.PricePerReminder,
+        return Results.Ok(new WhatsAppShopsResponse(m, store.Configured(store.Settings) || store.SmsConfigured(store.Settings), store.Settings.PricePerReminder,
             rows.Sum(r => r.Sent), rows.Sum(r => r.Amount),
             rows.Sum(r => r.Credit), rows));
     }

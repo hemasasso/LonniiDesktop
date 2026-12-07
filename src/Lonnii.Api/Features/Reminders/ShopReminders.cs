@@ -356,7 +356,7 @@ public static class ShopReminderEndpoints
             {
                 var m = month is not null && WhatsAppReminderStore.IsMonth(month) ? month : WhatsAppReminderStore.MonthOf(DateTime.UtcNow);
                 return Results.Ok(new ReminderLogDto(m, [.. store.Log(scope.GroupId, m).OrderByDescending(e => e.At)
-                    .Select(e => new ReminderLogEntryDto(e.At, e.ClientKey, e.Nom, e.Number, e.ResteDu, e.Outcome, e.Price, e.Error))]));
+                    .Select(e => new ReminderLogEntryDto(e.At, e.ClientKey, e.Nom, e.Number, e.ResteDu, e.Outcome, e.Price, e.Error, e.Channel ?? ReminderChannels.WhatsApp))]));
             }
             var (cloud, why) = await ShopReminderRunner.CloudFor(db, factory, scope.GroupId, ct);
             if (cloud is null) return Results.BadRequest(new ApiError(why!));

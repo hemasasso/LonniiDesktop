@@ -25,7 +25,16 @@ public sealed record WhatsAppSettingsDto(
     decimal PricePerReminder = 25m,
     int DailyCapPerShop = 200,
     DateTime? UpdatedAt = null,
-    string? UpdatedBy = null);
+    string? UpdatedBy = null,
+    // SMS through Orange's SMS API (Orange Developer). SmsAuthorization is the "Authorization header" Orange gives
+    // ("Basic …"), write-only like the Meta token. SmsSenderAddress: Orange's "tel:+226…" for the contract.
+    bool SmsEnabled = false,
+    string? SmsAuthorization = null,
+    bool HasSmsAuth = false,
+    string? SmsAuthEnd = null,
+    string? SmsSenderAddress = null,
+    string? SmsSenderName = null,
+    decimal PricePerSms = 50m);
 
 /// <summary>One shop: whether Lonnii lets it use the service (and at what price, null = the general one),
 /// and what its owner chose.</summary>
@@ -40,7 +49,8 @@ public sealed record WhatsAppShopState(
     // Phone-only shops, sent from our server: the last daily run.
     string? LastRunDay = null,
     DateTime? LastRunAt = null,
-    string? LastRunSummary = null);
+    string? LastRunSummary = null,
+    string? Channel = null);
 
 /// <summary>A change to a shop's credit: a top-up Lonnii recorded (or a correction, negative).</summary>
 public sealed record WhatsAppCreditEntry(DateTime At, decimal Amount, decimal BalanceAfter, string? By, string? Note);
@@ -48,7 +58,7 @@ public sealed record WhatsAppCreditEntry(DateTime At, decimal Amount, decimal Ba
 /// <summary>One reminder handed to Meta (or refused by it), kept for the shop's monthly bill.</summary>
 public sealed record WhatsAppLogEntry(
     DateTime At, string ClientKey, string Nom, string Number, decimal ResteDu, string Outcome,
-    decimal Price, string? MessageId, string? Error, string? By = null);
+    decimal Price, string? MessageId, string? Error, string? By = null, string? Channel = null);
 
 /// <summary>A shop's month: reminders charged and what they come to.</summary>
 public sealed record WhatsAppMonthUsage(int Sent, decimal Amount);
@@ -90,6 +100,9 @@ public sealed class WhatsAppReminderStore
             AccessToken = null,
             HasToken = !string.IsNullOrEmpty(token),
             TokenEnd = string.IsNullOrEmpty(token) ? null : token[^Math.Min(4, token.Length)..],
+            SmsAuthorization = null,
+            HasSmsAuth = !string.IsNullOrEmpty(s.SmsAuthorization),
+            SmsAuthEnd = string.IsNullOrEmpty(s.SmsAuthorization) ? null : s.SmsAuthorization[^Math.Min(4, s.SmsAuthorization.Length)..],
         };
     }
 
@@ -109,7 +122,12 @@ public sealed class WhatsAppReminderStore
                 PricePerReminder: Math.Clamp(incoming.PricePerReminder, 0m, 10_000m),
                 DailyCapPerShop: Math.Clamp(incoming.DailyCapPerShop, 1, 5_000),
                 UpdatedAt: now,
-                UpdatedBy: adminId);
+                UpdatedBy: adminId,
+                SmsEnabled: incoming.SmsEnabled,
+                SmsAuthorization: Clean(incoming.SmsAuthorization, 1000) ?? _settings.SmsAuthorization,
+                SmsSenderAddress: Clean(incoming.SmsSenderAddress, 40),
+                SmsSenderName: Clean(incoming.SmsSenderName, 11),
+                PricePerSms: Math.Clamp(incoming.PricePerSms, 0m, 10_000m));
             Write("settings.json", _settings, secret: true);
         }
         return PublicSettings();
@@ -119,6 +137,10 @@ public sealed class WhatsAppReminderStore
     public bool Configured(WhatsAppSettingsDto s) =>
         s.Enabled && !string.IsNullOrEmpty(s.PhoneNumberId) && !string.IsNullOrEmpty(s.AccessToken)
         && !string.IsNullOrEmpty(s.TemplateName);
+
+    /// <summary>Orange can send: switched on, with its Authorization header and the sender address.</summary>
+    public bool SmsConfigured(WhatsAppSettingsDto s) =>
+        s.SmsEnabled && !string.IsNullOrEmpty(s.SmsAuthorization) && !string.IsNullOrEmpty(s.SmsSenderAddress);
 
     public WhatsAppShopState Shop(string groupId)
     {
@@ -329,6 +351,98 @@ public sealed class MetaWhatsAppSender(IHttpClientFactory http, ILogger<MetaWhat
     }
 }
 
+// --- Orange SMS ---------------------------------------------------------------------------------------
+
+/// <summary>Sends one SMS. An interface so tests never call Orange.</summary>
+public interface ISmsSender
+{
+    Task<WhatsAppSendResult> SendSmsAsync(WhatsAppSettingsDto settings, string number, string text, CancellationToken ct);
+}
+
+/// <summary>
+/// Orange's SMS API (developer.orange.com): an OAuth token from <c>/oauth/v3/token</c> with the Authorization header
+/// Orange gives (kept about an hour), then <c>/smsmessaging/v1/outbound/{sender}/requests</c>.
+/// </summary>
+public sealed class OrangeSmsSender(IHttpClientFactory http, ILogger<OrangeSmsSender> logger) : ISmsSender
+{
+    public const string HttpClientName = "orange-sms";
+    private readonly SemaphoreSlim _tokenGate = new(1, 1);
+    private (string Auth, string Token, DateTime Until)? _token;
+
+    private async Task<string?> TokenAsync(WhatsAppSettingsDto settings, CancellationToken ct)
+    {
+        await _tokenGate.WaitAsync(ct);
+        try
+        {
+            if (_token is { } t && t.Auth == settings.SmsAuthorization && t.Until > DateTime.UtcNow) return t.Token;
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.orange.com/oauth/v3/token")
+            {
+                Content = new FormUrlEncodedContent([new("grant_type", "client_credentials")]),
+            };
+            var auth = settings.SmsAuthorization!.Trim();
+            request.Headers.TryAddWithoutValidation("Authorization", auth.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase) ? auth : "Basic " + auth);
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            using var response = await http.CreateClient(HttpClientName).SendAsync(request, ct);
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            if (!response.IsSuccessStatusCode || !doc.RootElement.TryGetProperty("access_token", out var token)) return null;
+            var seconds = doc.RootElement.TryGetProperty("expires_in", out var e) && e.TryGetInt32(out var n) ? n : 3600;
+            _token = (settings.SmsAuthorization!, token.GetString()!, DateTime.UtcNow.AddSeconds(Math.Max(60, seconds - 120)));
+            return _token.Value.Token;
+        }
+        finally
+        {
+            _tokenGate.Release();
+        }
+    }
+
+    public async Task<WhatsAppSendResult> SendSmsAsync(WhatsAppSettingsDto settings, string number, string text, CancellationToken ct)
+    {
+        try
+        {
+            var token = await TokenAsync(settings, ct);
+            if (token is null) return new WhatsAppSendResult(false, null, "Orange a refusé l'accès (Authorization header).");
+            var sender = settings.SmsSenderAddress!.Trim();
+            if (!sender.StartsWith("tel:", StringComparison.Ordinal)) sender = "tel:+" + sender.TrimStart('+');
+            var body = new Dictionary<string, object>
+            {
+                ["address"] = "tel:+" + number,
+                ["senderAddress"] = sender,
+                ["outboundSMSTextMessage"] = new { message = text },
+            };
+            if (!string.IsNullOrWhiteSpace(settings.SmsSenderName)) body["senderName"] = settings.SmsSenderName!;
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                $"https://api.orange.com/smsmessaging/v1/outbound/{Uri.EscapeDataString(sender)}/requests")
+            {
+                Content = JsonContent.Create(new { outboundSMSMessageRequest = body }),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await http.CreateClient(HttpClientName).SendAsync(request, ct);
+            var raw = await response.Content.ReadAsStringAsync(ct);
+            if (response.IsSuccessStatusCode)
+            {
+                string? id = null;
+                try
+                {
+                    using var doc = JsonDocument.Parse(raw);
+                    if (doc.RootElement.TryGetProperty("outboundSMSMessageRequest", out var r) && r.TryGetProperty("resourceURL", out var u))
+                        id = u.GetString()?.Split('/').LastOrDefault();
+                }
+                catch (JsonException) { }
+                return new WhatsAppSendResult(true, id, null);
+            }
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized) _token = null;
+            logger.LogWarning("SMS: Orange refused a message (HTTP {Status}: {Body})", (int)response.StatusCode, raw.Length > 300 ? raw[..300] : raw);
+            return new WhatsAppSendResult(false, null, $"Orange : HTTP {(int)response.StatusCode}");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            if (ct.IsCancellationRequested) throw;
+            logger.LogWarning(ex, "SMS: Orange unreachable");
+            return new WhatsAppSendResult(false, null, "Orange injoignable");
+        }
+    }
+}
+
 // --- The rules ----------------------------------------------------------------------------------------
 
 /// <summary>
@@ -336,7 +450,7 @@ public sealed class MetaWhatsAppSender(IHttpClientFactory http, ILogger<MetaWhat
 /// debts); our server checks it is offered and switched on, that a client is not reminded again before the
 /// shop's spacing, and the daily cap, then sends and logs each one for the bill.
 /// </summary>
-public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsAppSender sender)
+public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsAppSender sender, ISmsSender sms)
 {
     /// <summary>One shop's sendings at a time: two batches at once could both pass the spacing check.</summary>
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
@@ -347,13 +461,32 @@ public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsA
         var shop = store.Shop(groupId);
         var month = WhatsAppReminderStore.MonthOf(now);
         var usage = store.Usage(groupId, month);
+        var wa = store.Configured(settings);
+        var text = store.SmsConfigured(settings);
         return new ShopReminderStatus(
-            store.Configured(settings) && shop.Allowed,
+            (wa || text) && shop.Allowed,
             shop.Activated,
             store.PriceFor(groupId),
             (shop.Rules ?? new ReminderRules()).Normalized(),
             usage.Sent, usage.Amount, shop.Credit,
-            shop.ActivatedAt, shop.ActivatedBy);
+            shop.ActivatedAt, shop.ActivatedBy,
+            EffectiveChannel(shop.Channel, wa, text), wa, text, settings.PricePerSms);
+    }
+
+    /// <summary>The shop's choice, made to work with what Lonnii has set up (no SMS: WhatsApp, and the reverse).</summary>
+    internal static string EffectiveChannel(string? chosen, bool whatsApp, bool sms) => (chosen, whatsApp, sms) switch
+    {
+        (_, true, false) => ReminderChannels.WhatsApp,
+        (_, false, true) => ReminderChannels.Sms,
+        (ReminderChannels.Sms or ReminderChannels.WhatsAppThenSms, _, _) => chosen!,
+        _ => ReminderChannels.WhatsApp,
+    };
+
+    /// <summary>The SMS text: one SMS (160 characters) where it fits.</summary>
+    internal static string SmsText(string nom, decimal resteDu, string shopName)
+    {
+        var text = $"Bonjour {nom}, il vous reste {Fcfa(resteDu)} à régler chez {shopName}. Merci de passer quand vous pourrez.";
+        return text.Length <= 160 ? text : $"Bonjour {nom}, il vous reste {Fcfa(resteDu)} à régler chez {shopName}.";
     }
 
     public ShopReminderStatus SetActivation(string groupId, ShopReminderActivationRequest request, DateTime now)
@@ -364,6 +497,7 @@ public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsA
             ActivatedAt = request.Activated ? (s.Activated ? s.ActivatedAt : now) : null,
             ActivatedBy = request.Activated ? (s.Activated ? s.ActivatedBy : Trim(request.By, 120)) : null,
             Rules = (request.Rules ?? s.Rules ?? new ReminderRules()).Normalized(),
+            Channel = ReminderChannels.IsKnown(request.Channel) ? request.Channel : s.Channel,
         });
         return StatusFor(groupId, now);
     }
@@ -379,7 +513,7 @@ public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsA
             if (!status.Available || !status.Activated)
                 return new ReminderSendResponse(
                     [.. items.Select(i => new ReminderItemResult(i.ClientKey, ReminderOutcomes.NotActive,
-                        status.Available ? "Rappels WhatsApp non activés dans la Configuration." : "Service non proposé à cette boutique."))],
+                        status.Available ? "Rappels automatiques non activés dans la Configuration." : "Service non proposé à cette boutique."))],
                     status);
 
             var settings = store.Settings;
@@ -404,26 +538,43 @@ public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsA
                     continue;
                 }
                 if (sentToday >= settings.DailyCapPerShop) { results.Add(new(key, ReminderOutcomes.DailyCap, "Limite du jour atteinte.")); continue; }
-                // Paid in advance: the price is taken first, and given back if Meta refuses the message.
-                if (!store.Spend(groupId, price)) { results.Add(new(key, ReminderOutcomes.NoCredit, "Crédit épuisé : rechargez auprès de Lonnii.")); continue; }
-
                 var nom = Trim(item.Nom, 60) ?? "client";
-                var sent = await sender.SendTemplateAsync(settings, number,
-                    [nom, Fcfa(item.ResteDu), shopName], ct);
-                var entry = new WhatsAppLogEntry(now, key, nom, number, item.ResteDu,
-                    sent.Ok ? ReminderOutcomes.Sent : ReminderOutcomes.Failed, sent.Ok ? price : 0m, sent.MessageId, sent.Error);
-                store.Append(groupId, entry);
-                if (sent.Ok)
+                // WhatsApp first unless the shop chose SMS; with "WhatsApp, sinon SMS" a refused WhatsApp goes by SMS.
+                var steps = status.Channel switch
                 {
-                    history.Add(entry);
+                    ReminderChannels.Sms => new[] { ReminderChannels.Sms },
+                    ReminderChannels.WhatsAppThenSms => [ReminderChannels.WhatsApp, ReminderChannels.Sms],
+                    _ => [ReminderChannels.WhatsApp],
+                };
+                WhatsAppLogEntry? done = null;
+                string? lastError = null;
+                var noCredit = false;
+                foreach (var channel in steps)
+                {
+                    var cost = channel == ReminderChannels.Sms ? status.PricePerSms : price;
+                    // Paid in advance: the price is taken first, and given back if the message is refused.
+                    if (!store.Spend(groupId, cost)) { noCredit = true; break; }
+                    var sent = channel == ReminderChannels.Sms
+                        ? await sms.SendSmsAsync(settings, number, SmsText(nom, item.ResteDu, shopName), ct)
+                        : await sender.SendTemplateAsync(settings, number, [nom, Fcfa(item.ResteDu), shopName], ct);
+                    var entry = new WhatsAppLogEntry(now, key, nom, number, item.ResteDu,
+                        sent.Ok ? ReminderOutcomes.Sent : ReminderOutcomes.Failed, sent.Ok ? cost : 0m, sent.MessageId, sent.Error,
+                        Channel: channel);
+                    store.Append(groupId, entry);
+                    if (sent.Ok) { done = entry; break; }
+                    if (cost > 0) store.AddCredit(groupId, cost, null, "Rappel non envoyé : remboursé", now);
+                    lastError = sent.Error;
+                }
+                if (done is not null)
+                {
+                    history.Add(done);
                     sentToday++;
                     results.Add(new(key, ReminderOutcomes.Sent));
                 }
+                else if (noCredit && lastError is null)
+                    results.Add(new(key, ReminderOutcomes.NoCredit, "Crédit épuisé : rechargez auprès de Lonnii."));
                 else
-                {
-                    if (price > 0) store.AddCredit(groupId, price, null, "Rappel non envoyé : remboursé", now);
-                    results.Add(new(key, ReminderOutcomes.Failed, sent.Error));
-                }
+                    results.Add(new(key, ReminderOutcomes.Failed, lastError ?? "Crédit épuisé : rechargez auprès de Lonnii."));
             }
             return new ReminderSendResponse(results, StatusFor(groupId, now));
         }

@@ -32,6 +32,18 @@ public class WhatsAppReminderTests : IAsyncLifetime
         }
     }
 
+    private sealed class FakeSms : ISmsSender
+    {
+        public List<(string Number, string Text)> Sent { get; } = [];
+
+        public Task<WhatsAppSendResult> SendSmsAsync(WhatsAppSettingsDto settings, string number, string text, CancellationToken ct)
+        {
+            Sent.Add((number, text));
+            return Task.FromResult(new WhatsAppSendResult(true, "sms." + Sent.Count, null));
+        }
+    }
+
+    private readonly FakeSms _sms = new();
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
     private string _dataDirectory = null!;
@@ -54,6 +66,8 @@ public class WhatsAppReminderTests : IAsyncLifetime
             {
                 services.RemoveAll<IWhatsAppSender>();
                 services.AddSingleton<IWhatsAppSender>(_sender);
+                services.RemoveAll<ISmsSender>();
+                services.AddSingleton<ISmsSender>(_sms);
             });
         });
         _client = _factory.CreateClient();
@@ -105,6 +119,52 @@ public class WhatsAppReminderTests : IAsyncLifetime
             TemplateName: "rappel_paiement", PricePerReminder: price, DailyCapPerShop: 200), "admin-1", DateTime.UtcNow);
         Store.UpdateShop(GroupId, s => s with { Allowed = true });
         if (credit > 0) Store.AddCredit(GroupId, credit, "admin-1", "payé en espèces", DateTime.UtcNow);
+    }
+
+    private void OfferSms(bool whatsAppToo)
+    {
+        Store.SaveSettings(new WhatsAppSettingsDto(whatsAppToo, "1234567890", "999", "EAAG-secret-token-abcd",
+            TemplateName: "rappel_paiement", PricePerReminder: 25m, DailyCapPerShop: 200,
+            SmsEnabled: true, SmsAuthorization: "Basic b3JhbmdlLWtleQ==", SmsSenderAddress: "tel:+2260000", PricePerSms: 50m), "admin-1", DateTime.UtcNow);
+        Store.UpdateShop(GroupId, s => s with { Allowed = true });
+        Store.AddCredit(GroupId, 1_000m, "admin-1", null, DateTime.UtcNow);
+    }
+
+    [Fact]
+    public async Task A_shop_on_SMS_pays_the_SMS_price_and_the_text_names_the_debt()
+    {
+        OfferSms(whatsAppToo: false);
+        var status = await (await _client.SendAsync(Req(HttpMethod.Put, "reminders/activation",
+            new ShopReminderActivationRequest(true, null, "Sasso", ReminderChannels.WhatsApp)))).Content.ReadFromJsonAsync<ShopReminderStatus>();
+        Assert.Equal(ReminderChannels.Sms, status!.Channel); // only SMS is set up
+        Assert.True(status.SmsAvailable);
+        Assert.False(status.WhatsAppAvailable);
+
+        var sent = await (await _client.SendAsync(Req(HttpMethod.Post, "reminders/send",
+            Batch(new ReminderItem("c1", "Awa", "70 12 34 56", 12_500m, 2))))).Content.ReadFromJsonAsync<ReminderSendResponse>();
+        Assert.Equal(ReminderOutcomes.Sent, Assert.Single(sent!.Results).Outcome);
+        var (number, text) = Assert.Single(_sms.Sent);
+        Assert.Equal("22670123456", number);
+        Assert.Contains("12 500 FCFA", text);
+        Assert.True(text.Length <= 160);
+        Assert.Empty(_sender.Sent);
+        Assert.Equal(950m, sent.Status.Credit);
+        Assert.Null(Store.PublicSettings().SmsAuthorization);
+    }
+
+    [Fact]
+    public async Task WhatsApp_then_SMS_sends_an_SMS_when_WhatsApp_is_refused_and_charges_only_that()
+    {
+        OfferSms(whatsAppToo: true);
+        await _client.SendAsync(Req(HttpMethod.Put, "reminders/activation",
+            new ShopReminderActivationRequest(true, null, "Sasso", ReminderChannels.WhatsAppThenSms)));
+        _sender.Fail = true;
+        var sent = await (await _client.SendAsync(Req(HttpMethod.Post, "reminders/send",
+            Batch(new ReminderItem("c1", "Awa", "70 12 34 56", 12_500m, 2))))).Content.ReadFromJsonAsync<ReminderSendResponse>();
+        Assert.Equal(ReminderOutcomes.Sent, Assert.Single(sent!.Results).Outcome);
+        Assert.Single(_sms.Sent);
+        Assert.Equal(950m, sent.Status.Credit); // WhatsApp refunded, SMS charged
+        Assert.Equal(ReminderChannels.WhatsAppThenSms, sent.Status.Channel);
     }
 
     private static ReminderSendRequest Batch(params ReminderItem[] items) => new("Boutique Sud", items);

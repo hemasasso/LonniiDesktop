@@ -17,6 +17,7 @@ public partial class ConfigurationView
     private readonly ComboBox _firstAfter = DaysCombo([1, 3, 5, 7, 10, 14, 21, 30]);
     private readonly ComboBox _every = DaysCombo([2, 3, 5, 7, 10, 14, 21, 30]);
     private readonly ComboBox _max = DaysCombo([1, 2, 3, 4, 5, 6, 8, 10], suffix: "");
+    private readonly ComboBox _channel = new() { Width = 200, Margin = new Thickness(6, 0, 18, 0) };
 
     private static ComboBox DaysCombo(int[] values, string suffix = " jours")
     {
@@ -61,7 +62,7 @@ public partial class ConfigurationView
             return t;
         }
 
-        RemindersBody.Children.Add(Text("Rappels de paiement par WhatsApp", strong: true));
+        RemindersBody.Children.Add(Text("Rappels de paiement automatiques (WhatsApp, SMS)", strong: true));
         if (error is not null || _reminders is null)
         {
             RemindersBody.Children.Add(Text(error ?? "Indisponible pour l'instant.", brush: "TextSecondary"));
@@ -73,11 +74,15 @@ public partial class ConfigurationView
             return;
         }
 
-        var price = Money.Format(status.PricePerReminder);
+        // What one reminder costs on the chosen way (WhatsApp, SMS; with the fallback, WhatsApp unless it goes by SMS).
+        var unit = status.Channel == ReminderChannels.Sms ? status.PricePerSms : status.PricePerReminder;
+        var price = status.Channel == ReminderChannels.WhatsAppThenSms
+            ? $"{Money.Format(status.PricePerReminder)} par WhatsApp, {Money.Format(status.PricePerSms)} par SMS"
+            : Money.Format(unit);
         if (!status.Available && !status.Activated)
         {
             RemindersBody.Children.Add(Text(
-                "Lonnii envoie à vos clients qui vous doivent un rappel WhatsApp automatique, au nom de votre boutique. "
+                "Lonnii envoie à vos clients qui vous doivent un rappel automatique par WhatsApp ou SMS, au nom de votre boutique. "
                 + "Ce service n'est pas encore ouvert pour cette boutique : contactez Lonnii pour l'activer."));
             return;
         }
@@ -98,6 +103,26 @@ public partial class ConfigurationView
         if (status.Activated && status.ActivatedAt is { } at)
             RemindersBody.Children.Add(Text($"Activés le {at.ToLocalTime():dd/MM/yyyy}" + (status.ActivatedBy is { } by ? $" par {by}" : "") + "."));
 
+        // How they go out: only the ways Lonnii has set up.
+        if (_channel.Parent is Panel oldParent) oldParent.Children.Remove(_channel);
+        _channel.Items.Clear();
+        if (status.WhatsAppAvailable) _channel.Items.Add(new ComboBoxItem { Content = $"WhatsApp ({Money.Format(status.PricePerReminder)})", Tag = ReminderChannels.WhatsApp });
+        if (status.SmsAvailable) _channel.Items.Add(new ComboBoxItem { Content = $"SMS ({Money.Format(status.PricePerSms)})", Tag = ReminderChannels.Sms });
+        if (status.WhatsAppAvailable && status.SmsAvailable)
+            _channel.Items.Add(new ComboBoxItem { Content = "WhatsApp, sinon SMS", Tag = ReminderChannels.WhatsAppThenSms });
+        _channel.SelectedItem = _channel.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == status.Channel)
+                                ?? _channel.Items.Cast<ComboBoxItem>().FirstOrDefault();
+        var channelRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+        channelRow.Children.Add(new TextBlock { Text = "Envoyés par", VerticalAlignment = VerticalAlignment.Center });
+        channelRow.Children.Add(_channel);
+        if (status.WhatsAppAvailable && status.SmsAvailable)
+            channelRow.Children.Add(new TextBlock
+            {
+                Text = "« sinon SMS » : un SMS part quand le client n'a pas WhatsApp.",
+                VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Opacity = 0.75,
+            });
+        if (_channel.Items.Count > 0) RemindersBody.Children.Add(channelRow);
+
         Select(_firstAfter, status.Rules.FirstAfterDays);
         Select(_every, status.Rules.EveryDays);
         Select(_max, status.Rules.MaxPerClient);
@@ -115,9 +140,9 @@ public partial class ConfigurationView
         RemindersBody.Children.Add(rules);
 
         var month = CultureInfo.GetCultureInfo("fr-FR").DateTimeFormat.GetMonthName(DateTime.Now.Month);
-        var left = status.PricePerReminder > 0 ? (int)(status.Credit / status.PricePerReminder) : int.MaxValue;
+        var left = unit > 0 ? (int)(status.Credit / unit) : int.MaxValue;
         RemindersBody.Children.Add(Text(
-            $"Crédit : {Money.Format(status.Credit)}" + (status.PricePerReminder > 0 ? $" (environ {left} rappel(s))" : "")
+            $"Crédit : {Money.Format(status.Credit)}" + (unit > 0 ? $" (environ {left} rappel(s))" : "")
             + (left == 0 ? " - épuisé : plus aucun rappel ne part. Rechargez auprès de Lonnii."
                : left < 10 ? " - bientôt épuisé, pensez à recharger." : "."),
             strong: true, brush: left == 0 ? "Danger" : left < 10 ? "Warning" : null));
@@ -146,14 +171,15 @@ public partial class ConfigurationView
         {
             var on = toggle.IsChecked == true;
             if (on && !status.Activated && MessageBox.Show(Window.GetWindow(this),
-                    $"Activer les rappels WhatsApp automatiques ?\n\nChaque rappel envoyé coûte {price}, pris sur le crédit prépayé de la boutique.",
-                    "Rappels WhatsApp", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    $"Activer les rappels automatiques ?\n\nChaque rappel envoyé coûte {price}, pris sur le crédit prépayé de la boutique.",
+                    "Rappels automatiques", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
             save.IsEnabled = false;
             try
             {
                 _reminders = await _session.Api.SetReminderActivationAsync(on,
-                    new ReminderRules(Value(_firstAfter), Value(_every), Value(_max)));
+                    new ReminderRules(Value(_firstAfter), Value(_every), Value(_max)),
+                    (_channel.SelectedItem as ComboBoxItem)?.Tag as string);
                 RenderReminders(null);
             }
             catch (ApiException ex)
@@ -207,16 +233,17 @@ public partial class ConfigurationView
                 Date = e.At.ToLocalTime().ToString("dd/MM HH:mm"),
                 Client = e.Nom,
                 Numero = "+" + e.Number,
+                Par = ReminderChannels.Label(e.Channel),
                 Reste = Money.Format(e.ResteDu),
                 Resultat = e.Outcome == ReminderOutcomes.Sent ? "Envoyé" : "Échec" + (e.Error is { } err ? $" ({err})" : ""),
                 Prix = e.Price > 0 ? Money.Format(e.Price) : "—",
             }).ToList(),
         };
-        foreach (var (header, path) in new[] { ("Date", "Date"), ("Client", "Client"), ("Numéro", "Numero"), ("Reste dû", "Reste"), ("Résultat", "Resultat"), ("Prix", "Prix") })
+        foreach (var (header, path) in new[] { ("Date", "Date"), ("Client", "Client"), ("Numéro", "Numero"), ("Par", "Par"), ("Reste dû", "Reste"), ("Résultat", "Resultat"), ("Prix", "Prix") })
             grid.Columns.Add(new DataGridTextColumn { Header = header, Binding = new System.Windows.Data.Binding(path) });
         var window = new Window
         {
-            Title = "Rappels WhatsApp du mois",
+            Title = "Rappels du mois",
             Owner = Window.GetWindow(this),
             Width = 760, Height = 480,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,

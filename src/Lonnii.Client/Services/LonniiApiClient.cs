@@ -729,8 +729,8 @@ public class LonniiApiClient
     public Task<ShopReminderOverview> GetRemindersAsync(CancellationToken ct = default) =>
         GetAsync<ShopReminderOverview>("api/reminders", ct);
 
-    public Task<ShopReminderOverview> SetReminderActivationAsync(bool activated, ReminderRules rules, CancellationToken ct = default) =>
-        SendAsync<ShopReminderOverview>(HttpMethod.Put, "api/reminders/activation", new ShopReminderActivationRequest(activated, rules, null), ct);
+    public Task<ShopReminderOverview> SetReminderActivationAsync(bool activated, ReminderRules rules, string? channel = null, CancellationToken ct = default) =>
+        SendAsync<ShopReminderOverview>(HttpMethod.Put, "api/reminders/activation", new ShopReminderActivationRequest(activated, rules, null, channel), ct);
 
     public Task<ReminderRunResult> RunRemindersAsync(CancellationToken ct = default) =>
         PostAsync<ReminderRunResult>("api/reminders/run", null, ct);

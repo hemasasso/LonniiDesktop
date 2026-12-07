@@ -38,11 +38,11 @@ public static class ReminderEndpoints
     public static void MapWhatsAppAdmin(this RouteGroupBuilder group)
     {
         group.MapGet("/whatsapp/settings", (WhatsAppReminderStore store) => Results.Ok(store.PublicSettings()))
-            .RequireDashboardPermission(Platform.PlatformEndpoints.ViewPermission);
+            .RequireDashboardPermission("reminders.view");
         group.MapPut("/whatsapp/settings", (WhatsAppSettingsDto request, ClaimsPrincipal admin, WhatsAppReminderStore store) =>
                 Results.Ok(store.SaveSettings(request, DashboardAdminAuth.AdminId(admin), DateTime.UtcNow)))
-            .RequireDashboardSuperAdmin();
-        group.MapPost("/whatsapp/test", TestAsync).RequireDashboardSuperAdmin();
+            .RequireDashboardPermission("reminders.manage");
+        group.MapPost("/whatsapp/test", TestAsync).RequireDashboardPermission("reminders.manage");
         group.MapPost("/whatsapp/test-sms", async (WhatsAppTestRequest request, WhatsAppReminderStore store, ISmsSender sms, CancellationToken ct) =>
             {
                 var settings = store.Settings;
@@ -51,12 +51,12 @@ public static class ReminderEndpoints
                 if (PhoneNumbers.International(request.Telephone) is not { } number)
                     return Results.BadRequest(new ApiError("Numéro de téléphone invalide."));
                 // Not billed to anyone: Lonnii's own test.
-                var result = await sms.SendSmsAsync(settings, number, WhatsAppReminderService.SmsText("Awa", 12_500m, "Boutique test Lonnii"), ct);
+                var result = await sms.SendSmsAsync(settings, number, WhatsAppReminderService.SmsText("Awa", 12_500m, "Boutique test Lonnii", settings.SmsTemplate), ct);
                 return Results.Ok(new WhatsAppTestResponse(result.Ok, result.MessageId, result.Error));
             })
-            .RequireDashboardSuperAdmin();
+            .RequireDashboardPermission("reminders.manage");
 
-        group.MapGet("/whatsapp/shops", ShopsAsync).RequireDashboardPermission(Platform.PlatformEndpoints.ViewPermission);
+        group.MapGet("/whatsapp/shops", ShopsAsync).RequireDashboardPermission("reminders.view");
         group.MapPut("/whatsapp/shops/{id}", (string id, WhatsAppShopUpdate request, WhatsAppReminderStore store) =>
             {
                 if (!Guid.TryParse(id, out _)) return Results.BadRequest(new ApiError("Boutique invalide."));
@@ -64,7 +64,7 @@ public static class ReminderEndpoints
                 store.UpdateShop(id, s => s with { Allowed = request.Allowed, Price = price });
                 return Results.NoContent();
             })
-            .RequireDashboardSuperAdmin();
+            .RequireDashboardPermission("reminders.manage");
         // Prepaid: the shop paid Lonnii, Lonnii adds it here.
         group.MapPost("/whatsapp/shops/{id}/credit", (string id, WhatsAppCreditRequest request, ClaimsPrincipal admin, WhatsAppReminderStore store) =>
             {
@@ -74,16 +74,16 @@ public static class ReminderEndpoints
                 var balance = store.AddCredit(id, request.Amount, DashboardAdminAuth.AdminId(admin), note, DateTime.UtcNow);
                 return Results.Ok(new WhatsAppCreditResponse(balance, [.. store.CreditLog(id).OrderByDescending(e => e.At)]));
             })
-            .RequireDashboardSuperAdmin();
+            .RequireDashboardPermission("reminders.manage");
         group.MapGet("/whatsapp/shops/{id}/credit", (string id, WhatsAppReminderStore store) =>
                 Results.Ok(new WhatsAppCreditResponse(store.Shop(id).Credit, [.. store.CreditLog(id).OrderByDescending(e => e.At)])))
-            .RequireDashboardPermission(Platform.PlatformEndpoints.ViewPermission);
+            .RequireDashboardPermission("reminders.view");
         group.MapGet("/whatsapp/shops/{id}/log", (string id, string? month, WhatsAppReminderStore store) =>
             {
                 var m = month is not null && WhatsAppReminderStore.IsMonth(month) ? month : WhatsAppReminderStore.MonthOf(DateTime.UtcNow);
                 return Results.Ok(new WhatsAppLogResponse(m, [.. store.Log(id, m).OrderByDescending(e => e.At)]));
             })
-            .RequireDashboardPermission(Platform.PlatformEndpoints.ViewPermission);
+            .RequireDashboardPermission("reminders.view");
     }
 
     /// <summary>For a shop's computer, inside the backup group (its device token is already checked).</summary>
@@ -146,7 +146,7 @@ public static class ReminderEndpoints
                     sent.Count, log.Count(e => e.Outcome == ReminderOutcomes.Failed), sent.Sum(e => e.Price),
                     state.Credit);
             })
-            .OrderByDescending(r => r.Amount).ThenByDescending(r => r.Credit).ThenByDescending(r => r.Activated).ThenByDescending(r => r.Allowed)
+            .OrderBy(r => r.ShopName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => r.ShopName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 

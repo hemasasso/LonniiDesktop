@@ -34,7 +34,11 @@ public sealed record WhatsAppSettingsDto(
     string? SmsAuthEnd = null,
     string? SmsSenderAddress = null,
     string? SmsSenderName = null,
-    decimal PricePerSms = 50m);
+    decimal PricePerSms = 50m,
+    // The texts, editable in the dashboard with {client}, {montant}, {boutique}. The SMS one is what is sent;
+    // the WhatsApp one is the template's wording at Meta (Meta sends its approved template), kept for reference.
+    string? SmsTemplate = null,
+    string? WhatsAppText = null);
 
 /// <summary>One shop: whether Lonnii lets it use the service (and at what price, null = the general one),
 /// and what its owner chose.</summary>
@@ -127,7 +131,9 @@ public sealed class WhatsAppReminderStore
                 SmsAuthorization: Clean(incoming.SmsAuthorization, 1000) ?? _settings.SmsAuthorization,
                 SmsSenderAddress: Clean(incoming.SmsSenderAddress, 40),
                 SmsSenderName: Clean(incoming.SmsSenderName, 11),
-                PricePerSms: Math.Clamp(incoming.PricePerSms, 0m, 10_000m));
+                PricePerSms: Math.Clamp(incoming.PricePerSms, 0m, 10_000m),
+                SmsTemplate: Clean(incoming.SmsTemplate, 320),
+                WhatsAppText: Clean(incoming.WhatsAppText, 1000));
             Write("settings.json", _settings, secret: true);
         }
         return PublicSettings();
@@ -483,6 +489,15 @@ public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsA
     };
 
     /// <summary>The SMS text: one SMS (160 characters) where it fits.</summary>
+    public const string DefaultSmsTemplate = "Bonjour {client}, il vous reste {montant} à régler chez {boutique}. Merci de passer quand vous pourrez.";
+
+    internal static string SmsText(string nom, decimal resteDu, string shopName, string? template)
+    {
+        if (!string.IsNullOrWhiteSpace(template))
+            return template.Replace("{client}", nom).Replace("{montant}", Fcfa(resteDu)).Replace("{boutique}", shopName);
+        return SmsText(nom, resteDu, shopName);
+    }
+
     internal static string SmsText(string nom, decimal resteDu, string shopName)
     {
         var text = $"Bonjour {nom}, il vous reste {Fcfa(resteDu)} à régler chez {shopName}. Merci de passer quand vous pourrez.";
@@ -555,7 +570,7 @@ public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsA
                     // Paid in advance: the price is taken first, and given back if the message is refused.
                     if (!store.Spend(groupId, cost)) { noCredit = true; break; }
                     var sent = channel == ReminderChannels.Sms
-                        ? await sms.SendSmsAsync(settings, number, SmsText(nom, item.ResteDu, shopName), ct)
+                        ? await sms.SendSmsAsync(settings, number, SmsText(nom, item.ResteDu, shopName, settings.SmsTemplate), ct)
                         : await sender.SendTemplateAsync(settings, number, [nom, Fcfa(item.ResteDu), shopName], ct);
                     var entry = new WhatsAppLogEntry(now, key, nom, number, item.ResteDu,
                         sent.Ok ? ReminderOutcomes.Sent : ReminderOutcomes.Failed, sent.Ok ? cost : 0m, sent.MessageId, sent.Error,

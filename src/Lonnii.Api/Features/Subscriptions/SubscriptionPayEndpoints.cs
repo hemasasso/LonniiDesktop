@@ -33,12 +33,12 @@ public static class SubscriptionPayEndpoints
     public static void MapSubscriptionPayAdmin(this RouteGroupBuilder group)
     {
         group.MapGet("/subscription-pay/settings", (SubscriptionPayStore store) => Results.Ok(store.PublicSettings()))
-            .RequireDashboardPermission(Platform.PlatformEndpoints.ViewPermission);
+            .RequireDashboardPermission("subscriptionpay.view");
         group.MapPut("/subscription-pay/settings", (SubscriptionPaySettingsDto request, ClaimsPrincipal admin, SubscriptionPayStore store) =>
                 Results.Ok(store.SaveSettings(request, DashboardAdminAuth.AdminId(admin), DateTime.UtcNow)))
-            .RequireDashboardSuperAdmin();
+            .RequireDashboardPermission("subscriptionpay.manage");
 
-        group.MapGet("/subscription-pay/shops", ShopsAsync).RequireDashboardPermission(Platform.PlatformEndpoints.ViewPermission);
+        group.MapGet("/subscription-pay/shops", ShopsAsync).RequireDashboardPermission("subscriptionpay.view");
         group.MapPut("/subscription-pay/shops/{id}", (string id, SubscriptionPriceUpdate request, SubscriptionPayStore store) =>
             {
                 if (!Guid.TryParse(id, out _)) return Results.BadRequest(new ApiError("Boutique invalide."));
@@ -46,7 +46,7 @@ public static class SubscriptionPayEndpoints
                 store.SetPrice(id, request.Price);
                 return Results.NoContent();
             })
-            .RequireDashboardSuperAdmin();
+            .RequireDashboardPermission("subscriptionpay.manage");
 
         group.MapGet("/subscription-pay/payments", async (SubscriptionPayStore store, LonniiDbContext db, CancellationToken ct) =>
             {
@@ -58,7 +58,7 @@ public static class SubscriptionPayEndpoints
                     p.OperatorId == SubscriptionPayService.Orange ? "Orange Money" : "Moov Money", p.PhoneEnd,
                     p.CreatedAt, p.Status, p.CompletedAt, p.NewEndDate, p.Error)).ToList());
             })
-            .RequireDashboardPermission(Platform.PlatformEndpoints.ViewPermission);
+            .RequireDashboardPermission("subscriptionpay.view");
     }
 
     private static async Task<IResult> ShopsAsync(SubscriptionPayStore store, LonniiDbContext db, CancellationToken ct)

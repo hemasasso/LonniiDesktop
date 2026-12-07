@@ -66,6 +66,29 @@
             </WrapPanel>
         </Border>
 
+        <!-- Automatic reminders (WhatsApp / SMS): tick all, send now, and the programmation. Shown once Lonnii offers them. -->
+        <Border x:Name="RemindersBar" DockPanel.Dock="Top" Padding="18,8" Visibility="Collapsed"
+                Background="{DynamicResource SurfaceAlt}"
+                BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
+            <WrapPanel>
+                <TextBlock Text="Rappels auto" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,4" />
+                <Button x:Name="TickAllButton" Content="Tout cocher" Margin="0,0,6,4"
+                        Style="{StaticResource SecondaryButton}" Click="TickAll_Click"
+                        ToolTip="Cocher tous les clients affichés qui ont un numéro (utilisez « Reste dû uniquement » pour ceux qui doivent)" />
+                <Button x:Name="UntickAllButton" Content="Tout décocher" Margin="0,0,6,4"
+                        Style="{StaticResource SecondaryButton}" Click="UntickAll_Click"
+                        ToolTip="Décocher tous les clients affichés" />
+                <Button x:Name="SendNowButton" Content="Envoyer maintenant" Margin="0,0,6,4"
+                        Style="{StaticResource PrimaryButton}" Click="SendNow_Click"
+                        ToolTip="Envoyer tout de suite un rappel à tous les clients cochés qui vous doivent de l'argent" />
+                <Button x:Name="ReminderSettingsButton" Content="Programmation…" Margin="0,0,10,4"
+                        Style="{StaticResource SecondaryButton}" Click="ReminderSettings_Click"
+                        ToolTip="Activer, choisir WhatsApp ou SMS, les jours et l'heure d'envoi, le texte" />
+                <TextBlock x:Name="RemindersInfo" VerticalAlignment="Center" Margin="0,0,0,4"
+                           Style="{StaticResource PageSubtitle}" TextWrapping="Wrap" MaxWidth="460" />
+            </WrapPanel>
+        </Border>
+
         <Border DockPanel.Dock="Bottom" Padding="18,12"
                 Background="{DynamicResource SurfaceAlt}"
                 BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">

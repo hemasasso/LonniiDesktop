@@ -54,7 +54,9 @@ public sealed record WhatsAppShopState(
     string? LastRunDay = null,
     DateTime? LastRunAt = null,
     string? LastRunSummary = null,
-    string? Channel = null);
+    string? Channel = null,
+    // The shop's own SMS text (Clients > Programmation); null = Lonnii's.
+    string? SmsText = null);
 
 /// <summary>A change to a shop's credit: a top-up Lonnii recorded (or a correction, negative).</summary>
 public sealed record WhatsAppCreditEntry(DateTime At, decimal Amount, decimal BalanceAfter, string? By, string? Note);
@@ -476,7 +478,8 @@ public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsA
             (shop.Rules ?? new ReminderRules()).Normalized(),
             usage.Sent, usage.Amount, shop.Credit,
             shop.ActivatedAt, shop.ActivatedBy,
-            EffectiveChannel(shop.Channel, wa, text), wa, text, settings.PricePerSms);
+            EffectiveChannel(shop.Channel, wa, text), wa, text, settings.PricePerSms,
+            shop.SmsText, settings.SmsTemplate ?? DefaultSmsTemplate);
     }
 
     /// <summary>The shop's choice, made to work with what Lonnii has set up (no SMS: WhatsApp, and the reverse).</summary>
@@ -513,6 +516,7 @@ public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsA
             ActivatedBy = request.Activated ? (s.Activated ? s.ActivatedBy : Trim(request.By, 120)) : null,
             Rules = (request.Rules ?? s.Rules ?? new ReminderRules()).Normalized(),
             Channel = ReminderChannels.IsKnown(request.Channel) ? request.Channel : s.Channel,
+            SmsText = request.SmsText is null ? s.SmsText : Trim(request.SmsText, 320),
         });
         return StatusFor(groupId, now);
     }
@@ -570,7 +574,7 @@ public sealed class WhatsAppReminderService(WhatsAppReminderStore store, IWhatsA
                     // Paid in advance: the price is taken first, and given back if the message is refused.
                     if (!store.Spend(groupId, cost)) { noCredit = true; break; }
                     var sent = channel == ReminderChannels.Sms
-                        ? await sms.SendSmsAsync(settings, number, SmsText(nom, item.ResteDu, shopName, settings.SmsTemplate), ct)
+                        ? await sms.SendSmsAsync(settings, number, SmsText(nom, item.ResteDu, shopName, status.SmsText ?? settings.SmsTemplate), ct)
                         : await sender.SendTemplateAsync(settings, number, [nom, Fcfa(item.ResteDu), shopName], ct);
                     var entry = new WhatsAppLogEntry(now, key, nom, number, item.ResteDu,
                         sent.Ok ? ReminderOutcomes.Sent : ReminderOutcomes.Failed, sent.Ok ? cost : 0m, sent.MessageId, sent.Error,

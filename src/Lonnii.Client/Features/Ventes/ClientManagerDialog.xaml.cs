@@ -94,20 +94,116 @@ public partial class ClientManagerDialog : Window
         };
     }
 
-    /// <summary>The "Rappel auto" column, once Lonnii offers the WhatsApp reminders to this shop.</summary>
+    private ShopReminderStatus? _reminderStatus;
+
+    /// <summary>The "Rappel auto" column and bar, once Lonnii offers the automatic reminders to this shop.</summary>
     private async Task ShowRappelColumnAsync()
     {
         if (_session.IsRemote) return;
         try
         {
             var overview = await _session.Api.GetRemindersAsync();
+            _reminderStatus = overview.Status;
             if (overview.Status is { } s && (s.Available || s.Activated))
             {
                 RappelColumn.Visibility = Visibility.Visible;
-                if (!s.Activated) RappelColumn.Header = "Rappel auto (inactif)";
+                RappelColumn.Header = s.Activated ? "Rappel auto" : "Rappel auto (inactif)";
+                RemindersBar.Visibility = Visibility.Visible;
+                TickAllButton.IsEnabled = UntickAllButton.IsEnabled = _canManage;
+                SendNowButton.IsEnabled = _session.IsAdmin && s.Activated && s.Available;
+                ReminderSettingsButton.IsEnabled = _session.IsAdmin;
+                if (!_session.IsAdmin) SendNowButton.ToolTip = ReminderSettingsButton.ToolTip = "Réservé aux administrateurs";
+                var unit = s.Channel == ReminderChannels.Sms ? s.PricePerSms : s.PricePerReminder;
+                RemindersInfo.Text = (s.Activated ? $"Activés ({ReminderChannels.Label(s.Channel)}), {s.Rules.ScheduleLabel()}" : "Non activés : ouvrez « Programmation… »")
+                    + $"  •  {overview.ClientsTicked} coché(s)  •  crédit {Money.Format(s.Credit)}"
+                    + (unit > 0 ? $" (≈ {(int)(s.Credit / unit)} rappels)" : "");
+            }
+            else if (_session.IsAdmin && overview.Status is not null)
+            {
+                // Not offered yet: the bar tells the admin how to get it.
+                RemindersBar.Visibility = Visibility.Visible;
+                TickAllButton.Visibility = UntickAllButton.Visibility = SendNowButton.Visibility = Visibility.Collapsed;
+                RemindersInfo.Text = "Rappels automatiques par WhatsApp ou SMS : pas encore ouverts pour cette boutique, contactez Lonnii.";
             }
         }
         catch (ApiException) { }
+    }
+
+    /// <summary>The registered clients shown (all pages of the current filter).</summary>
+    private List<ClientDto> ShownRegistered() =>
+        [.. _filtered.Select(r => r.Client).Where(c => c.Id is not null && c.IsRegistered && c.IsActive)];
+
+    private async void TickAll_Click(object sender, RoutedEventArgs e) => await TickAllAsync(true);
+
+    private async void UntickAll_Click(object sender, RoutedEventArgs e) => await TickAllAsync(false);
+
+    private async Task TickAllAsync(bool on)
+    {
+        var clients = ShownRegistered().Where(c => c.RappelAuto != on).ToList();
+        if (on) clients = clients.Where(c => PhoneNumbers.International(c.Telephone) is not null).ToList();
+        if (clients.Count == 0)
+        {
+            ErrorText.Text = on ? "Aucun client affiché à cocher (il faut un client enregistré avec un numéro valable)." : "Aucun client coché parmi ceux affichés.";
+            return;
+        }
+        if (MessageBox.Show(this, (on ? "Cocher" : "Décocher") + $" {clients.Count} client(s) pour les rappels automatiques ?",
+                "Rappels auto", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+        try
+        {
+            var result = await _session.Api.SetClientsRappelAsync([.. clients.Select(c => c.Id!)], on);
+            await LoadAsync();
+            await ShowRappelColumnAsync();
+            ErrorText.Text = $"{result.Changed} client(s) " + (on ? "coché(s)" : "décoché(s)")
+                + (result.Skipped > 0 ? $", {result.Skipped} sans numéro valable." : ".");
+        }
+        catch (ApiException ex)
+        {
+            ErrorText.Text = ex.Message;
+        }
+    }
+
+    /// <summary>Sends a reminder now to every ticked client who owes, whatever the day's programmation.</summary>
+    private async void SendNow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_reminderStatus is not { } s) return;
+        var due = _rows.Select(r => r.Client)
+            .Where(c => c.RappelAuto && c.ResteDu > 0 && PhoneNumbers.International(c.Telephone) is not null).ToList();
+        if (due.Count == 0)
+        {
+            ErrorText.Text = "Aucun client coché ne vous doit d'argent avec un numéro valable.";
+            return;
+        }
+        var unit = s.Channel == ReminderChannels.Sms ? s.PricePerSms : s.PricePerReminder;
+        if (MessageBox.Show(this,
+                $"Envoyer un rappel maintenant à {due.Count} client(s) qui vous doivent {Money.Format(due.Sum(c => c.ResteDu))} ?\n\n"
+                + $"Coût au plus {Money.Format(unit * due.Count)}, pris sur le crédit ({Money.Format(s.Credit)}). "
+                + "Un client déjà rappelé ces derniers jours n'est pas rappelé à nouveau.",
+                "Envoyer maintenant", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+        SendNowButton.IsEnabled = false;
+        ErrorText.Text = "Envoi en cours…";
+        try
+        {
+            var result = await _session.Api.RunRemindersAsync();
+            await ShowRappelColumnAsync();
+            ErrorText.Text = result.Message;
+        }
+        catch (ApiException ex)
+        {
+            ErrorText.Text = ex.Message;
+        }
+        finally
+        {
+            SendNowButton.IsEnabled = _reminderStatus is { Activated: true, Available: true };
+        }
+    }
+
+    private async void ReminderSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ClientRemindersDialog(this, _session);
+        dialog.ShowDialog();
+        if (dialog.Changed) await ShowRappelColumnAsync();
     }
 
     private async void Rappel_Click(object sender, RoutedEventArgs e)
@@ -118,6 +214,7 @@ public partial class ClientManagerDialog : Window
         {
             await _session.Api.SetClientRappelAsync(id, on);
             await LoadAsync();
+            await ShowRappelColumnAsync();
         }
         catch (ApiException ex)
         {

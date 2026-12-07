@@ -729,11 +729,15 @@ public class LonniiApiClient
     public Task<ShopReminderOverview> GetRemindersAsync(CancellationToken ct = default) =>
         GetAsync<ShopReminderOverview>("api/reminders", ct);
 
-    public Task<ShopReminderOverview> SetReminderActivationAsync(bool activated, ReminderRules rules, string? channel = null, CancellationToken ct = default) =>
-        SendAsync<ShopReminderOverview>(HttpMethod.Put, "api/reminders/activation", new ShopReminderActivationRequest(activated, rules, null, channel), ct);
+    public Task<ShopReminderOverview> SetReminderActivationAsync(bool activated, ReminderRules rules, string? channel = null,
+        string? smsText = null, CancellationToken ct = default) =>
+        SendAsync<ShopReminderOverview>(HttpMethod.Put, "api/reminders/activation", new ShopReminderActivationRequest(activated, rules, null, channel, smsText), ct);
 
-    public Task<ReminderRunResult> RunRemindersAsync(CancellationToken ct = default) =>
-        PostAsync<ReminderRunResult>("api/reminders/run", null, ct);
+    public Task<ReminderRunResult> RunRemindersAsync(IReadOnlyList<string>? clientIds = null, CancellationToken ct = default) =>
+        PostAsync<ReminderRunResult>("api/reminders/run", new ReminderSendNowRequest(clientIds), ct);
+
+    public Task<ClientRappelBulkResult> SetClientsRappelAsync(IReadOnlyList<string> ids, bool rappelAuto, CancellationToken ct = default) =>
+        SendAsync<ClientRappelBulkResult>(HttpMethod.Put, "api/ventes/clients/rappel", new ClientRappelBulkRequest(ids, rappelAuto), ct);
 
     public Task<ReminderLogDto> GetReminderLogAsync(string? month = null, CancellationToken ct = default) =>
         GetAsync<ReminderLogDto>("api/reminders/log" + (month is null ? "" : "?month=" + Uri.EscapeDataString(month)), ct);

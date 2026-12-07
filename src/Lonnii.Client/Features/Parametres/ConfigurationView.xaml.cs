@@ -38,12 +38,11 @@ public partial class ConfigurationView : UserControl
         Show(ConsumptionPanel, Priv.Gestion.ViewConsommation);
         Show(EspaceDataPanel, Priv.Gestion.ManageDonneesEspace);
         ActivityPanel.Visibility = _session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
-        RemindersPanel.Visibility = _session.IsAdmin && !_session.IsRemote ? Visibility.Visible : Visibility.Collapsed;
 
         // Whichever section comes first on screen should not open with a gap above it.
         var first = new FrameworkElement[]
         {
-            ConnexionPanel, ActivityPanel, CurrencyPanel, VentesSettingsPanel, StockSettingsPanel, RemindersPanel, ReceiptSettingsPanel,
+            ConnexionPanel, ActivityPanel, CurrencyPanel, VentesSettingsPanel, StockSettingsPanel, ReceiptSettingsPanel,
             PosteNamePanel, DeviceModePanel, CustomerDisplaySettingsPanel,
             BilanSettingsPanel, ConsumptionPanel, EspaceDataPanel,
         }.FirstOrDefault(p => p.Visibility == Visibility.Visible);
@@ -55,7 +54,6 @@ public partial class ConfigurationView : UserControl
         FillDeviceMode();
         if (_session.Can(Priv.Gestion.ViewConsommation)) PopulateConsumptionYears();
         if (_session.Can(Priv.Gestion.ViewConnexion)) _ = LoadConnexionAsync();
-        if (RemindersPanel.Visibility == Visibility.Visible) _ = LoadRemindersAsync();
     }
 
     /// <summary>The name phones show for this computer in "Imprimer sur un poste". Kept on this

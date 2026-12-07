@@ -38,6 +38,9 @@ public static class ClientsEndpoints
         // Ticks a client for the automatic WhatsApp reminders (the shop switches them on in Configuration).
         clients.MapPut("/{id}/rappel", RappelAsync)
             .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageClients);
+        // "Tout cocher" / "Tout décocher" in Clients.
+        clients.MapPut("/rappel", RappelBulkAsync)
+            .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageClients);
     }
 
     private sealed class Totals
@@ -208,6 +211,26 @@ public static class ClientsEndpoints
         client.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return Results.NoContent();
+    }
+
+    private static async Task<IResult> RappelBulkAsync(
+        ClientRappelBulkRequest request, GroupScope scope, LonniiDbContext db, CancellationToken ct)
+    {
+        var ids = (request.Ids ?? []).Where(i => !string.IsNullOrEmpty(i)).Distinct().Take(5000).ToList();
+        if (ids.Count == 0) return Results.Ok(new ClientRappelBulkResult(0, 0));
+        var rows = await db.Clients.Where(c => c.GroupId == scope.GroupId && ids.Contains(c.Id)).ToListAsync(ct);
+        int changed = 0, skipped = ids.Count - rows.Count;
+        var now = DateTime.UtcNow;
+        foreach (var client in rows)
+        {
+            if (request.RappelAuto && Lonnii.Shared.Contracts.PhoneNumbers.International(client.Telephone) is null) { skipped++; continue; }
+            if (client.RappelAuto == request.RappelAuto) continue;
+            client.RappelAuto = request.RappelAuto;
+            client.UpdatedAt = now;
+            changed++;
+        }
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new ClientRappelBulkResult(changed, skipped));
     }
 
     private static async Task<IResult> EmballageRetourAsync(

@@ -356,6 +356,77 @@ public class WhatsAppReminderTests : IAsyncLifetime
         Assert.Equal(["due", "again", "newdebt"], due);
     }
 
+    [Fact]
+    public void Send_now_takes_every_ticked_client_who_owes_or_only_the_chosen_ones()
+    {
+        var now = new DateTime(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        var rules = new ReminderRules(FirstAfterDays: 7, EveryDays: 7, MaxPerClient: 1);
+        var clients = new[]
+        {
+            Owing("recent", 5_000m, now.AddDays(-1)),
+            Owing("maxed", 5_000m, now.AddDays(-40)),
+            Owing("unticked", 5_000m, now.AddDays(-30)),
+            Owing("paid", 0m, now.AddDays(-30)),
+            Owing("nophone", 5_000m, now.AddDays(-30), "12"),
+        };
+        var ticked = new HashSet<string> { "recent", "maxed", "paid", "nophone" };
+        var sent = new Dictionary<string, List<DateTime>> { ["maxed"] = [now.AddDays(-20)] };
+
+        Assert.Equal(["recent", "maxed"], ShopReminderRunner.Due(clients, ticked, sent, rules, now, manual: true).Select(c => c.Id!));
+        Assert.Equal(["unticked"], ShopReminderRunner.Due(clients, ticked, sent, rules, now, manual: true, onlyIds: ["unticked", "paid"]).Select(c => c.Id!));
+    }
+
+    [Fact]
+    public void The_programmation_lets_the_sending_run_only_on_its_days_from_its_hour()
+    {
+        var rules = new ReminderRules(SendHour: 10, Days: [1, 4]); // lundi, jeudi
+        Assert.True(rules.Allows(new DateTime(2026, 12, 7, 10, 0, 0)));   // lundi 10 h
+        Assert.True(rules.Allows(new DateTime(2026, 12, 10, 19, 30, 0))); // jeudi, computer back on late
+        Assert.False(rules.Allows(new DateTime(2026, 12, 7, 9, 59, 0)));  // too early
+        Assert.False(rules.Allows(new DateTime(2026, 12, 8, 11, 0, 0)));  // mardi
+        Assert.False(rules.Allows(new DateTime(2026, 12, 7, 21, 0, 0)));  // too late
+        Assert.Equal("lun., jeu. à 10 h", rules.ScheduleLabel());
+        Assert.Null(new ReminderRules(Days: [0, 1, 2, 3, 4, 5, 6]).Normalized().Days); // all = every day
+        Assert.Equal("tous les jours à 9 h", new ReminderRules().ScheduleLabel());
+    }
+
+    [Fact]
+    public async Task A_shop_can_write_its_own_sms_text()
+    {
+        var dir = Directory.CreateTempSubdirectory("lonnii-sms-text").FullName;
+        var store = new WhatsAppReminderStore(dir);
+        store.SaveSettings(new WhatsAppSettingsDto(SmsEnabled: true, SmsAuthorization: "Basic x", SmsSenderAddress: "tel:+22600000000"), null, DateTime.UtcNow);
+        store.UpdateShop("g1", s => s with { Allowed = true, Credit = 1000m });
+        var sms = new RecordingSms();
+        var service = new WhatsAppReminderService(store, new NoWhatsApp(), sms);
+        var now = DateTime.UtcNow;
+        service.SetActivation("g1", new ShopReminderActivationRequest(true, null, null, ReminderChannels.Sms, "Salut {client}, {montant} chez {boutique}"), now);
+
+        await service.SendAsync("g1", new ReminderSendRequest("Ma boutique", [new ReminderItem("c1", "Awa", "70123456", 2500m, 1)]), now, CancellationToken.None);
+
+        Assert.Equal("Salut Awa, 2 500 FCFA chez Ma boutique", Assert.Single(sms.Texts));
+        Assert.Equal("Salut {client}, {montant} chez {boutique}", service.StatusFor("g1", now).SmsText);
+        // Empty goes back to Lonnii's text.
+        service.SetActivation("g1", new ShopReminderActivationRequest(true, null, null, null, ""), now);
+        Assert.Null(service.StatusFor("g1", now).SmsText);
+    }
+
+    private sealed class RecordingSms : ISmsSender
+    {
+        public List<string> Texts { get; } = [];
+        public Task<WhatsAppSendResult> SendSmsAsync(WhatsAppSettingsDto settings, string number, string text, CancellationToken ct)
+        {
+            Texts.Add(text);
+            return Task.FromResult(new WhatsAppSendResult(true, "m", null));
+        }
+    }
+
+    private sealed class NoWhatsApp : IWhatsAppSender
+    {
+        public Task<WhatsAppSendResult> SendTemplateAsync(WhatsAppSettingsDto settings, string number, IReadOnlyList<string> parameters, CancellationToken ct) =>
+            Task.FromResult(new WhatsAppSendResult(false, null, "non"));
+    }
+
     [Theory]
     [InlineData("70 12 34 56", "22670123456")]
     [InlineData("+226 70 12 34 56", "22670123456")]

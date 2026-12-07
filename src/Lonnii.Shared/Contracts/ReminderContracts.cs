@@ -7,10 +7,34 @@ namespace Lonnii.Shared.Contracts;
 
 /// <summary>When to remind a client who owes: <paramref name="FirstAfterDays"/> after the oldest unpaid sale,
 /// then every <paramref name="EveryDays"/>, at most <paramref name="MaxPerClient"/> times while the debt lasts.</summary>
-public sealed record ReminderRules(int FirstAfterDays = 7, int EveryDays = 7, int MaxPerClient = 3)
+/// <param name="SendHour">The hour (shop's time) the automatic sending starts; a computer switched off then sends
+/// when it comes back, the same day, until 21 h.</param>
+/// <param name="Days">Days of the week it sends (0 = dimanche … 6 = samedi); null or empty = every day.</param>
+public sealed record ReminderRules(int FirstAfterDays = 7, int EveryDays = 7, int MaxPerClient = 3, int SendHour = 9, int[]? Days = null)
 {
+    public const int LastHour = 21;
+
     public ReminderRules Normalized() => new(
-        Math.Clamp(FirstAfterDays, 1, 90), Math.Clamp(EveryDays, 2, 60), Math.Clamp(MaxPerClient, 1, 10));
+        Math.Clamp(FirstAfterDays, 1, 90), Math.Clamp(EveryDays, 2, 60), Math.Clamp(MaxPerClient, 1, 10),
+        Math.Clamp(SendHour, 6, LastHour - 1),
+        Days is { Length: > 0 } d && d.Where(x => x is >= 0 and <= 6).Distinct().Order().ToArray() is { Length: > 0 and < 7 } days ? days : null);
+
+    /// <summary>Whether the automatic sending may run at this local time.</summary>
+    public bool Allows(DateTime local)
+    {
+        var n = Normalized();
+        return local.Hour >= n.SendHour && local.Hour < LastHour
+            && (n.Days is null || n.Days.Contains((int)local.DayOfWeek));
+    }
+
+    /// <summary>"lun., mer. à 9 h" / "tous les jours à 9 h".</summary>
+    public string ScheduleLabel()
+    {
+        var n = Normalized();
+        string[] names = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+        var days = n.Days is null ? "tous les jours" : string.Join(", ", n.Days.Select(d => names[d]));
+        return $"{days} à {n.SendHour} h";
+    }
 }
 
 /// <param name="Available">Lonnii offers it to this shop now (service on, shop allowed).</param>
@@ -29,10 +53,13 @@ public sealed record ShopReminderStatus(
     string Channel = ReminderChannels.WhatsApp,
     bool WhatsAppAvailable = true,
     bool SmsAvailable = false,
-    decimal PricePerSms = 0m);
+    decimal PricePerSms = 0m,
+    string? SmsText = null,
+    string? DefaultSmsText = null);
 
 /// <param name="Channel">How the shop's reminders go out (<see cref="ReminderChannels"/>); null keeps its choice.</param>
-public sealed record ShopReminderActivationRequest(bool Activated, ReminderRules? Rules, string? By, string? Channel = null);
+/// <param name="SmsText">The shop's own SMS text ({client}, {montant}, {boutique}); null keeps it, empty goes back to Lonnii's.</param>
+public sealed record ShopReminderActivationRequest(bool Activated, ReminderRules? Rules, string? By, string? Channel = null, string? SmsText = null);
 
 /// <summary>How a shop's automatic reminders go out: WhatsApp (Meta), SMS (Orange), or WhatsApp with SMS when
 /// WhatsApp can't deliver (the client has no WhatsApp).</summary>
@@ -111,6 +138,15 @@ public sealed record ShopReminderOverview(
 
 /// <summary>Ticks or unticks a client for the automatic reminders (Clients).</summary>
 public sealed record ClientRappelRequest(bool RappelAuto);
+
+/// <summary>Ticks or unticks several clients at once (Clients, "Tout cocher"). Clients without a valid number are skipped.</summary>
+public sealed record ClientRappelBulkRequest(IReadOnlyList<string> Ids, bool RappelAuto);
+
+public sealed record ClientRappelBulkResult(int Changed, int Skipped);
+
+/// <summary>"Envoyer maintenant" from Clients: the ticked clients who owe (or only these ids), whatever the
+/// days rules; our server still keeps the spacing and the daily limit.</summary>
+public sealed record ReminderSendNowRequest(IReadOnlyList<string>? ClientIds = null);
 
 /// <summary>What "Envoyer maintenant" did, in words for the shop.</summary>
 public sealed record ReminderRunResult(string Message);

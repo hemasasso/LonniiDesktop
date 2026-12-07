@@ -10,7 +10,7 @@ namespace Lonnii.Api.Features.Reminders;
 public sealed record WhatsAppShopRow(
     string ShopId, string ShopName, string? Mode, bool PhoneOnly, bool Allowed, decimal? Price, decimal EffectivePrice,
     bool Activated, DateTime? ActivatedAt, string? ActivatedBy, int Sent, int Failed, decimal Amount,
-    decimal Credit);
+    decimal Credit, string? Schedule = null, string? Channel = null, DateTime? LastRunAt = null, string? LastRunSummary = null);
 
 public sealed record WhatsAppShopsResponse(string Month, bool Configured, decimal DefaultPrice,
     int TotalSent, decimal TotalAmount, decimal TotalCredit, IReadOnlyList<WhatsAppShopRow> Shops);
@@ -144,7 +144,9 @@ public static class ReminderEndpoints
                 return new WhatsAppShopRow(g.Id, g.Nom, g.Mode, g.PhoneOnly, state.Allowed, state.Price,
                     state.Price ?? store.Settings.PricePerReminder, state.Activated, state.ActivatedAt, state.ActivatedBy,
                     sent.Count, log.Count(e => e.Outcome == ReminderOutcomes.Failed), sent.Sum(e => e.Price),
-                    state.Credit);
+                    state.Credit,
+                    state.Activated ? (state.Rules ?? new ReminderRules()).ScheduleLabel() : null,
+                    ReminderChannels.Label(state.Channel), state.LastRunAt, state.LastRunSummary);
             })
             .OrderBy(r => r.ShopName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => r.ShopName, StringComparer.CurrentCultureIgnoreCase)

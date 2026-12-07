@@ -121,14 +121,6 @@
                         </DockPanel>
                     </Border>
                 </StackPanel>
-                <!-- Automatic WhatsApp payment reminders: sent and billed by Lonnii's server, picked here (ConfigurationView.Reminders.cs). -->
-                <StackPanel x:Name="RemindersPanel" Visibility="Collapsed">
-                    <TextBlock Text="RAPPELS WHATSAPP AUTOMATIQUES" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
-                    <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"
-                            BorderThickness="1" CornerRadius="3" Padding="16,12">
-                        <StackPanel x:Name="RemindersBody" />
-                    </Border>
-                </StackPanel>
                 <StackPanel x:Name="ReceiptSettingsPanel" Visibility="Collapsed">
                     <TextBlock Text="REÇUS ET FACTURES" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
                     <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"

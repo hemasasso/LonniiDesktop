@@ -89,7 +89,8 @@ public sealed class ShopReminderRunner(IServiceScopeFactory scopes, string dataD
 
     /// <summary>Picks the clients due now and sends them. <paramref name="manual"/>: asked from Configuration
     /// ("Envoyer maintenant"), any time of day.</summary>
-    public async Task<string> RunAsync(string groupId, DateTime now, CancellationToken ct, bool manual = false)
+    public async Task<string> RunAsync(string groupId, DateTime now, CancellationToken ct, bool manual = false,
+        IReadOnlyCollection<string>? onlyIds = null)
     {
         await _running.WaitAsync(ct);
         try
@@ -108,11 +109,13 @@ public sealed class ShopReminderRunner(IServiceScopeFactory scopes, string dataD
             }
 
             var rules = status.Rules;
+            // The programmed days and hour (Clients > Programmation): not yet, try again in half an hour.
+            if (!manual && !rules.Allows(now.ToLocalTime())) return "Pas encore l'heure programmée.";
             var sent = local.Sent ?? [];
             var clients = await Lonnii.Api.Features.Ventes.ClientsEndpoints.BuildListAsync(db, groupId, ct);
             var ticked = await db.Clients.AsNoTracking().Where(c => c.GroupId == groupId && c.RappelAuto && c.IsActive)
                 .Select(c => c.Id).ToListAsync(ct);
-            var due = Due(clients, ticked.ToHashSet(), sent, rules, now);
+            var due = Due(clients, ticked.ToHashSet(), sent, rules, now, manual, onlyIds);
 
             var shop = await db.Groupes.AsNoTracking().Where(g => g.Id == groupId).Select(g => g.Nom).FirstOrDefaultAsync(ct) ?? "";
             var counts = new Dictionary<string, int>();
@@ -137,10 +140,8 @@ public sealed class ShopReminderRunner(IServiceScopeFactory scopes, string dataD
                 .ToDictionary(kv => kv.Key, kv => kv.Value.Where(d => now - d < TimeSpan.FromDays(180)).ToList());
 
             var summary = due.Count == 0
-                ? "Aucun client à rappeler aujourd'hui."
-                : $"{counts.GetValueOrDefault(ReminderOutcomes.Sent)} rappel(s) envoyé(s)"
-                  + (counts.Where(kv => kv.Key != ReminderOutcomes.Sent).Sum(kv => kv.Value) is var other and > 0 ? $", {other} non envoyé(s)" : "")
-                  + ".";
+                ? (manual ? "Aucun client coché ne doit d'argent avec un numéro valable." : "Aucun client à rappeler aujourd'hui.")
+                : Summary(counts);
             Put(groupId, new EspaceState(now, Day(now), (manual ? "Envoi manuel : " : "") + summary, sent));
             logger.LogInformation("WhatsApp reminders for {Group}: {Summary}", groupId, summary);
             return summary;
@@ -151,13 +152,28 @@ public sealed class ShopReminderRunner(IServiceScopeFactory scopes, string dataD
         }
     }
 
-    /// <summary>The ticked clients due a reminder now (kept separate for the tests).</summary>
+    /// <summary>"3 rappel(s) envoyé(s), 1 trop tôt, 2 non envoyé(s)."</summary>
+    internal static string Summary(IReadOnlyDictionary<string, int> counts)
+    {
+        var tooSoon = counts.GetValueOrDefault(ReminderOutcomes.TooSoon);
+        var other = counts.Where(kv => kv.Key is not ReminderOutcomes.Sent and not ReminderOutcomes.TooSoon).Sum(kv => kv.Value);
+        return $"{counts.GetValueOrDefault(ReminderOutcomes.Sent)} rappel(s) envoyé(s)"
+            + (tooSoon > 0 ? $", {tooSoon} déjà rappelé(s) récemment" : "")
+            + (other > 0 ? $", {other} non envoyé(s)" : "") + ".";
+    }
+
+    /// <summary>The ticked clients due a reminder now (kept separate for the tests). <paramref name="manual"/>
+    /// ("Envoyer maintenant"): every ticked client who owes, whatever the days rules (our server still keeps the
+    /// spacing); <paramref name="onlyIds"/> limits it to those clients, ticked or not.</summary>
     internal static List<ClientDto> Due(IEnumerable<ClientDto> clients, ISet<string> ticked,
-        IReadOnlyDictionary<string, List<DateTime>> sent, ReminderRules rules, DateTime now) =>
+        IReadOnlyDictionary<string, List<DateTime>> sent, ReminderRules rules, DateTime now,
+        bool manual = false, IReadOnlyCollection<string>? onlyIds = null) =>
         [.. clients.Where(c =>
         {
-            if (c.Id is null || !ticked.Contains(c.Id) || c.ResteDu <= 0 || c.PlusAncienImpaye is not { } oldest) return false;
+            if (c.Id is null || c.ResteDu <= 0 || c.PlusAncienImpaye is not { } oldest) return false;
+            if (onlyIds is { Count: > 0 } ? !onlyIds.Contains(c.Id) : !ticked.Contains(c.Id)) return false;
             if (PhoneNumbers.International(c.Telephone) is null) return false;
+            if (manual) return true;
             if (now - oldest < TimeSpan.FromDays(rules.FirstAfterDays)) return false;
             var dates = sent.GetValueOrDefault(c.Id) ?? [];
             // Reminders for this debt: those since its oldest unpaid sale (an older, settled debt had its own).
@@ -187,7 +203,7 @@ public sealed class ShopReminderService(IServiceScopeFactory scopes, ShopReminde
             {
                 var now = DateTime.UtcNow;
                 var hour = now.ToLocalTime().Hour;
-                if (hour is >= 9 and < 18)
+                if (hour is >= 6 and < ReminderRules.LastHour)
                 {
                     List<string> espaces;
                     await using (var scope = scopes.CreateAsyncScope())
@@ -221,11 +237,14 @@ public sealed class ShopReminderService(IServiceScopeFactory scopes, ShopReminde
 /// </summary>
 public sealed class CloudReminderRunner(IServiceScopeFactory scopes, WhatsAppReminderStore store, WhatsAppReminderService service)
 {
-    public async Task<string> RunAsync(string groupId, DateTime now, CancellationToken ct, bool manual = false)
+    public async Task<string> RunAsync(string groupId, DateTime now, CancellationToken ct, bool manual = false,
+        IReadOnlyCollection<string>? onlyIds = null)
     {
         var status = service.StatusFor(groupId, now);
         if (!status.Available || !status.Activated)
             return status.Available ? "Rappels WhatsApp non activés." : "Service non proposé à cette boutique.";
+        // Our server runs on GMT, Burkina's time.
+        if (!manual && !status.Rules.Allows(now)) return "Pas encore l'heure programmée.";
 
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
@@ -235,16 +254,14 @@ public sealed class CloudReminderRunner(IServiceScopeFactory scopes, WhatsAppRem
         var sent = store.Months(groupId).TakeLast(7).SelectMany(m => store.Log(groupId, m))
             .Where(e => e.Outcome == ReminderOutcomes.Sent)
             .GroupBy(e => e.ClientKey).ToDictionary(g => g.Key, g => g.Select(e => e.At).ToList());
-        var due = ShopReminderRunner.Due(clients, ticked.ToHashSet(), sent, status.Rules, now);
-        store.UpdateShop(groupId, s => s with { LastRunDay = now.ToString("yyyy-MM-dd") });
-        if (due.Count == 0) return Done("Aucun client à rappeler aujourd'hui.");
+        var due = ShopReminderRunner.Due(clients, ticked.ToHashSet(), sent, status.Rules, now, manual, onlyIds);
+        if (!manual) store.UpdateShop(groupId, s => s with { LastRunDay = now.ToString("yyyy-MM-dd") });
+        if (due.Count == 0) return Done(manual ? "Aucun client coché ne doit d'argent avec un numéro valable." : "Aucun client à rappeler aujourd'hui.");
 
         var shop = await db.Groupes.AsNoTracking().Where(g => g.Id == groupId).Select(g => g.Nom).FirstOrDefaultAsync(ct) ?? "";
         var response = await service.SendAsync(groupId, new ReminderSendRequest(shop,
             [.. due.Select(c => new ReminderItem(c.Id!, c.Nom, c.Telephone, c.ResteDu, c.FacturesImpayees))]), now, ct);
-        var ok = response.Results.Count(r => r.Outcome == ReminderOutcomes.Sent);
-        var other = response.Results.Count - ok;
-        return Done($"{ok} rappel(s) envoyé(s)" + (other > 0 ? $", {other} non envoyé(s)" : "") + ".");
+        return Done(ShopReminderRunner.Summary(response.Results.GroupBy(r => r.Outcome).ToDictionary(g => g.Key, g => g.Count())));
 
         string Done(string summary)
         {
@@ -267,7 +284,7 @@ public sealed class CloudReminderService(IServiceScopeFactory scopes, WhatsAppRe
             try
             {
                 var now = DateTime.UtcNow;
-                if (now.Hour is >= 9 and < 18)
+                if (now.Hour is >= 6 and < ReminderRules.LastHour)
                 {
                     var today = now.ToString("yyyy-MM-dd");
                     var waiting = store.Shops().Where(kv => kv.Value.Activated && kv.Value.Allowed && kv.Value.LastRunDay != today)
@@ -335,17 +352,25 @@ public static class ShopReminderEndpoints
             return Results.Ok(await runner.OverviewAsync(scope.GroupId, ct));
         }).RequireGroupScope().RequireGroupAdmin();
 
-        g.MapPost("/run", async (GroupScope scope, ShopReminderRunner runner, DatabaseOptions database, LonniiDbContext db,
+        g.MapPost("/run", async (HttpRequest http, GroupScope scope, ShopReminderRunner runner, DatabaseOptions database, LonniiDbContext db,
             CloudReminderRunner cloudRunner, CancellationToken ct) =>
         {
+            // Optional body: { clientIds } from Clients ("Envoyer maintenant" on the ticked or chosen clients).
+            ReminderSendNowRequest? body = null;
+            if (http.ContentLength is > 0 || http.Headers.TransferEncoding.Count > 0)
+            {
+                try { body = await http.ReadFromJsonAsync<ReminderSendNowRequest>(ct); }
+                catch (System.Text.Json.JsonException) { }
+            }
+            var ids = body?.ClientIds is { Count: > 0 } list ? list.Take(1000).ToHashSet() : null;
             if (database.IsPostgres)
             {
                 var phoneOnly = await db.Groupes.AsNoTracking().Where(x => x.Id == scope.GroupId).Select(x => x.PhoneOnly).FirstOrDefaultAsync(ct);
                 if (!phoneOnly)
                     return Results.BadRequest(new ApiError("Les rappels de cette boutique partent de son ordinateur : lancez l'envoi depuis Lonnii sur l'ordinateur."));
-                return Results.Ok(new ReminderRunResult(await cloudRunner.RunAsync(scope.GroupId, DateTime.UtcNow, ct, manual: true)));
+                return Results.Ok(new ReminderRunResult(await cloudRunner.RunAsync(scope.GroupId, DateTime.UtcNow, ct, manual: true, onlyIds: ids)));
             }
-            try { return Results.Ok(new ReminderRunResult(await runner.RunAsync(scope.GroupId, DateTime.UtcNow, ct, manual: true))); }
+            try { return Results.Ok(new ReminderRunResult(await runner.RunAsync(scope.GroupId, DateTime.UtcNow, ct, manual: true, onlyIds: ids))); }
             catch (CloudBackupException e) { return Results.BadRequest(new ApiError(e.Message)); }
         }).RequireGroupScope().RequireGroupAdmin();
 

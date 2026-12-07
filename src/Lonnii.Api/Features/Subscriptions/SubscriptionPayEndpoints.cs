@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Lonnii.Api.Features.Admin;
 using Lonnii.Api.Features.Backup;
+using Lonnii.Api.Features.Infrastructure;
 using Lonnii.Data;
 using Lonnii.Shared.Contracts;
 using Lonnii.Shared.Security;
@@ -112,6 +113,43 @@ public static class SubscriptionPayEndpoints
         // Once paid, the app asks /api/licence/sync, as "Réessayer" does, and the lock lifts.
         g.MapPost("/confirm", (string groupId, SubscriptionConfirmRequest request, LonniiDbContext db, CloudBackupClient factory, CancellationToken ct) =>
             Relay(db, factory, groupId, c => c.ConfirmSubscriptionAsync(request, ct), ct));
+    }
+
+    /// <summary>
+    /// For the phone app, signed in but maybe locked out of the shop (no group session can open then): the
+    /// caller must be the shop's owner or a member. On our server it answers from the service; on a shop's
+    /// computer it goes to our server like the desktop's routes.
+    /// </summary>
+    public static void MapSubscriptionPayApp(this IEndpointRouteBuilder app)
+    {
+        var g = app.MapGroup("/api/subscription/{groupId}").WithTags("Licence").RequireAuthorization();
+
+        g.MapGet("/", (string groupId, HttpContext http, DatabaseOptions database, LonniiDbContext db, CloudBackupClient factory,
+                SubscriptionPayService service, CancellationToken ct) =>
+            ForMember(http, db, groupId, ct, () => database.IsPostgres
+                ? Ok(service.StatusAsync(db, groupId, DateTime.UtcNow, ct))
+                : Relay(db, factory, groupId, c => c.SubscriptionStatusAsync(ct), ct)));
+        g.MapPost("/pay", (string groupId, SubscriptionPayRequest request, HttpContext http, DatabaseOptions database, LonniiDbContext db,
+                CloudBackupClient factory, SubscriptionPayService service, CancellationToken ct) =>
+            ForMember(http, db, groupId, ct, () => database.IsPostgres
+                ? Ok(service.PayAsync(db, groupId, request, DateTime.UtcNow, ct))
+                : Relay(db, factory, groupId, c => c.PaySubscriptionAsync(request, ct), ct)));
+        g.MapPost("/confirm", (string groupId, SubscriptionConfirmRequest request, HttpContext http, DatabaseOptions database, LonniiDbContext db,
+                CloudBackupClient factory, SubscriptionPayService service, CancellationToken ct) =>
+            ForMember(http, db, groupId, ct, () => database.IsPostgres
+                ? Ok(service.ConfirmAsync(db, groupId, request.Token ?? "", DateTime.UtcNow, ct))
+                : Relay(db, factory, groupId, c => c.ConfirmSubscriptionAsync(request, ct), ct)));
+    }
+
+    private static async Task<IResult> Ok<T>(Task<T> work) => Results.Ok(await work);
+
+    private static async Task<IResult> ForMember(HttpContext http, LonniiDbContext db, string groupId, CancellationToken ct, Func<Task<IResult>> then)
+    {
+        var userId = http.User.FindFirstValue(Lonnii.Api.Features.Auth.TokenService.UserIdClaim);
+        if (string.IsNullOrEmpty(userId)) return Results.Json(new ApiError("Non authentifié"), statusCode: StatusCodes.Status401Unauthorized);
+        var member = await db.Groupes.AnyAsync(g => g.Id == groupId && g.IdUserAdmin == userId, ct)
+                     || await db.GroupMembers.AnyAsync(m => m.IdGroupe == groupId && m.IdUser == userId, ct);
+        return member ? await then() : Results.Json(new ApiError("Accès refusé à ce groupe"), statusCode: StatusCodes.Status403Forbidden);
     }
 
     private static async Task<IResult> Relay<T>(LonniiDbContext db, CloudBackupClient factory, string groupId,

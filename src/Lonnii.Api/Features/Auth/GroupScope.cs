@@ -92,6 +92,12 @@ public class GroupScopeFilter(
                 statusCode: StatusCodes.Status423Locked);
         }
 
+        // On our server: a phone-only shop whose year ended stops too (see SubscriptionPayService).
+        if (http.RequestServices.GetRequiredService<Lonnii.Api.Features.Infrastructure.DatabaseOptions>().IsPostgres
+            && await http.RequestServices.GetRequiredService<Lonnii.Api.Features.Subscriptions.SubscriptionPayService>()
+                .LapsedPhoneOnlyAsync(control.Db, session.GroupId, DateTime.UtcNow, ct) is { } lapsed)
+            return Results.Json(new ApiError(lapsed), statusCode: StatusCodes.Status423Locked);
+
         // A computer removed from the shop on our server stops at its next request; the shop's
         // other computers carry on.
         if (await licence.DeviceRemovedAsync(session.GroupId, http.Request.Headers["x-device-id"].ToString(), ct) is { } removed)

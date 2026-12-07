@@ -394,6 +394,12 @@ public static class GroupEndpoints
                 statusCode: StatusCodes.Status423Locked);
         }
 
+        // A phone-only shop whose year ended (past the grace days): locked until it pays from the app.
+        if (!licence.IsShopHost(groupe)
+            && await http.RequestServices.GetRequiredService<Lonnii.Api.Features.Subscriptions.SubscriptionPayService>()
+                .LapsedPhoneOnlyAsync(db, groupId, DateTime.UtcNow, ct) is { } lapsed)
+            return Results.Json(new ApiError(lapsed), statusCode: StatusCodes.Status423Locked);
+
         // This computer was removed from the shop on our server: a lock, with "Réessayer", so
         // re-authorising it lets it back in.
         if (await licence.DeviceRemovedAsync(groupId, http.Request.Headers["x-device-id"].ToString(), ct) is { } removed)

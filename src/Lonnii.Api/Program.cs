@@ -387,6 +387,7 @@ Lonnii.Api.Features.Reminders.ShopReminderEndpoints.MapShopReminderEndpoints(app
 // Installing is a shop computer's business; the licence server never installs anything.
 if (!databaseOptions.IsPostgres) app.MapUpdateInstallEndpoints();
 if (!databaseOptions.IsPostgres) Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayHost(app);
+Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayApp(app);
 
 /// <summary>Lets a client confirm it is talking to a Lonnii host before signing in.</summary>
 app.MapGet("/api/health", () => Results.Ok(new

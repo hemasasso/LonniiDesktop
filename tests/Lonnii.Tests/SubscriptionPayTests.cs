@@ -215,6 +215,59 @@ public class SubscriptionPayTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_phone_route_is_for_the_shops_own_people()
+    {
+        var owner = (await (await _client.PostAsJsonAsync("/api/auth/login", new LoginRequest(AdminEmail, AdminPassword)))
+            .Content.ReadFromJsonAsync<LoginResponse>())!.AccessToken;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
+            db.Users.Add(new User { Email = "autre@lonnii.test", Password = BCrypt.Net.BCrypt.HashPassword("MotDePasse123"), IsVerified = true });
+            await db.SaveChangesAsync();
+        }
+        var stranger = (await (await _client.PostAsJsonAsync("/api/auth/login", new LoginRequest("autre@lonnii.test", "MotDePasse123")))
+            .Content.ReadFromJsonAsync<LoginResponse>())!.AccessToken;
+
+        HttpRequestMessage Get(string? token)
+        {
+            var r = new HttpRequestMessage(HttpMethod.Get, $"/api/subscription/{GroupId}");
+            if (token is not null) r.Headers.Authorization = new("Bearer", token);
+            return r;
+        }
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _client.SendAsync(Get(null))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.SendAsync(Get(stranger))).StatusCode);
+        // The owner passes the check (on a test host there is no Lonnii server behind it to answer).
+        Assert.NotEqual(HttpStatusCode.Forbidden, (await _client.SendAsync(Get(owner))).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_phone_only_shop_locks_a_week_after_its_year_and_opens_once_paid()
+    {
+        var service = _factory.Services.GetRequiredService<SubscriptionPayService>();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
+            (await db.Groupes.SingleAsync(g => g.Id == GroupId)).PhoneOnly = true;
+            var row = await db.DashboardSubscriptions.SingleAsync(s => s.GroupId == GroupId);
+            row.ContractEndDate = DateTime.UtcNow.AddDays(-3);
+            await db.SaveChangesAsync();
+            Assert.Null(await service.LapsedPhoneOnlyAsync(db, GroupId, DateTime.UtcNow, default)); // within the grace days
+        }
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LonniiDbContext>();
+            var later = DateTime.UtcNow.AddDays(10);
+            Assert.NotNull(await service.LapsedPhoneOnlyAsync(db, GroupId, later, default));
+
+            Open();
+            var started = await Call<SubscriptionPayResult>(HttpMethod.Post, "subscription/pay", new SubscriptionPayRequest(12, "70112233", null));
+            _ligdi.ConfirmStatus = "completed";
+            await Call<SubscriptionPayResult>(HttpMethod.Post, "subscription/confirm", new SubscriptionConfirmRequest(started.Token!));
+            Assert.Null(await service.LapsedPhoneOnlyAsync(db, GroupId, later, default));
+        }
+    }
+
+    [Fact]
     public async Task Orange_needs_its_code_and_numbers_must_be_from_Burkina()
     {
         Open();

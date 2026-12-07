@@ -365,6 +365,7 @@ public sealed class SubscriptionPayService(SubscriptionPayStore store, ILigdiCas
             await db.SaveChangesAsync(ct);
 
             store.Save(payment with { Status = SubscriptionPayStatus.Completed, CompletedAt = now, NewEndDate = end, SubscriptionId = row.Id });
+            _lapsed.TryRemove(groupe.Id, out _);
             logger.LogInformation("Abonnement : {Shop} payé {Amount} FCFA, jusqu'au {End:yyyy-MM-dd}", groupe.Id, payment.Amount, end);
             return new(SubscriptionPayStatus.Completed, payment.Token, "Abonnement renouvelé.", end);
         }
@@ -372,6 +373,33 @@ public sealed class SubscriptionPayService(SubscriptionPayStore store, ILigdiCas
         {
             _apply.Release();
         }
+    }
+
+    /// <summary>Days a phone-only shop keeps working after its year ends, as the offline grace does for computers.</summary>
+    public const int PhoneOnlyGraceDays = 7;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Until, string? Why)> _lapsed = new();
+
+    /// <summary>
+    /// On our server, a phone-only shop's lock (computers lock through their licence instead): its last year ended
+    /// more than <see cref="PhoneOnlyGraceDays"/> days ago and none runs now. A shop that never had a contract is
+    /// not locked here (Lonnii handles it from Abonnements). Null when it may open. Kept 5 minutes per shop.
+    /// </summary>
+    public async Task<string?> LapsedPhoneOnlyAsync(LonniiDbContext db, string groupId, DateTime now, CancellationToken ct)
+    {
+        if (_lapsed.TryGetValue(groupId, out var cached) && cached.Until > now) return cached.Why;
+
+        string? why = null;
+        var groupe = await db.Groupes.AsNoTracking().Where(g => g.Id == groupId).Select(g => new { g.PhoneOnly, g.Mode }).FirstOrDefaultAsync(ct);
+        if (groupe is { PhoneOnly: true } && DeploymentModes.RequiresSubscription(groupe.Mode))
+        {
+            var contracts = await db.DashboardSubscriptions.AsNoTracking().Where(s => s.GroupId == groupId).ToListAsync(ct);
+            var lastEnd = contracts.Where(s => s.ContractEndDate is not null).Select(s => s.ContractEndDate!.Value).DefaultIfEmpty().Max();
+            if (contracts.Count > 0 && !contracts.Any(s => s.IsCurrentAt(now)) && lastEnd != default && now > lastEnd.AddDays(PhoneOnlyGraceDays))
+                why = $"Abonnement terminé le {lastEnd:dd/MM/yyyy}. Payez l'abonnement annuel pour continuer.";
+        }
+        _lapsed[groupId] = (now.AddMinutes(5), why);
+        return why;
     }
 
     /// <summary>LigdiCash's "Echec (CodeXX)" in words the payer can act on; unknown codes keep LigdiCash's text.</summary>

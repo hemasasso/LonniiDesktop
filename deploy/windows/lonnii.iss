@@ -121,6 +121,12 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Create /F /TN ""Lonnii API"" /SC O
 ; rebuilds the task.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1); Set-ScheduledTask -TaskName 'Lonnii API' -Settings $s"""; Components: api; Flags: runhidden
 Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""Lonnii API"""; Components: api; Flags: runhidden
+; The shop's server must not sleep: once nobody touched it, Windows put it to sleep and the tills lost it
+; (dashboard "Serveur silencieux", 2026-12-04). The API also holds a "system required" request (HostPower);
+; this covers what that request cannot, on the active power plan, when plugged in only. The screen still
+; turns off on its own delay; on battery Windows keeps its settings.
+Filename: "{sys}\powercfg.exe"; Parameters: "/change standby-timeout-ac 0"; Components: api; Flags: runhidden
+Filename: "{sys}\powercfg.exe"; Parameters: "/change hibernate-timeout-ac 0"; Components: api; Flags: runhidden
 ; Every computer (till or main): updates without the Windows prompt, started by the app (TillUpdate).
 ; The drop folder's grant again, in case it already existed: Authenticated Users may change files there.
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\Lonnii Business Update"" /grant *S-1-5-11:(OI)(CI)M /Q"; Flags: runhidden

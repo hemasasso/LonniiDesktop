@@ -738,6 +738,10 @@ public class Client
     /// order, and never changed (ComptesAuxiliaires).</summary>
     public string? CompteNumero { get; set; }
 
+    /// <summary>Ticked in Clients: this client gets the automatic WhatsApp payment reminders while they owe
+    /// (when the shop has them switched on in Configuration).</summary>
+    public bool RappelAuto { get; set; }
+
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;

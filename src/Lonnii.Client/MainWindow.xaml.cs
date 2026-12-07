@@ -64,6 +64,15 @@ public partial class MainWindow : Window
         // Licence: renew quietly in the background, and stop hard when the host says the
         // offline deadline has passed.
         LonniiApiClient.LicenceLocked += message => Dispatcher.InvokeAsync(() => ShowLicenceLock(message));
+        // Mode secours turns on or off while signed in from afar: the banner follows, and the person is
+        // asked once to check with the shop (see ModeSecoursDialog).
+        Action<bool> secoursChanged = on => Dispatcher.InvokeAsync(() =>
+        {
+            UpdateRemoteBanner();
+            if (on) Lonnii.Client.Features.Ventes.ModeSecoursDialog.Confirm(this, _session);
+        });
+        _session.Api.ModeSecoursChanged += secoursChanged;
+        Closed += (_, _) => _session.Api.ModeSecoursChanged -= secoursChanged;
         _licenceTimer.Tick += async (_, _) => await SyncLicenceAsync();
         _licenceTimer.Start();
         _session.Changed += (_, _) => _ = SyncLicenceAsync(onlyIfStale: true);
@@ -75,6 +84,11 @@ public partial class MainWindow : Window
         Loaded += async (_, _) => await CheckForUpdateAsync();
         _session.Changed += async (_, _) => await CheckForUpdateAsync();
 
+        _noticeTimer.Tick += async (_, _) => await RefreshNoticesAsync();
+        _noticeTimer.Start();
+        Loaded += async (_, _) => await RefreshNoticesAsync();
+        _session.Changed += async (_, _) => await RefreshNoticesAsync();
+
         _notificationTimer.Tick += async (_, _) => await RefreshNotificationsAsync();
         _notificationTimer.Start();
         Loaded += async (_, _) => await RefreshNotificationsAsync();
@@ -83,6 +97,8 @@ public partial class MainWindow : Window
         // or before Lonnii was restarted during a session (support often restarts the app).
         _assistanceTimer.Tick += (_, _) => RefreshAssistanceBanner();
         Loaded += (_, _) => RefreshAssistanceBanner();
+        // The yearly subscription: admins are warned before it ends (once a day per app run), and can pay at once.
+        Loaded += async (_, _) => await WarnSubscriptionAsync();
         // Phones at the shop printing on this computer's printer.
         var phonePrint = new Features.Print.PhonePrintService(_session);
         phonePrint.Start();
@@ -100,9 +116,123 @@ public partial class MainWindow : Window
             _licenceTimer.Stop();
             _updateTimer.Stop();
             _notificationTimer.Stop();
+            _noticeTimer.Stop();
             _assistanceTimer.Stop();
             _nightUpdateTimer.Stop();
         };
+    }
+
+    // --- Lonnii notices (announcements, maintenance) ---
+
+    /// <summary>The host refreshes its copy from our server every 2 minutes; asking it (on the shop's network) every minute
+    /// puts a new announcement on screen within about 3 minutes.</summary>
+    private readonly System.Windows.Threading.DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private static DateTime _subscriptionWarnedOn;
+
+    private async Task WarnSubscriptionAsync()
+    {
+        if (_session.Groupe is not { } groupe || _session.IsRemote || !_session.IsAdmin) return;
+        if (_subscriptionWarnedOn == DateTime.Today) return;
+        SubscriptionStatusDto status;
+        try { status = await _session.Api.GetSubscriptionAsync(groupe.Id); }
+        catch (ApiException) { return; }
+        if (!status.Online || !status.Payable || !status.Warn) return;
+        _subscriptionWarnedOn = DateTime.Today;
+
+        var text = status.Expired
+            ? "Votre abonnement annuel Lonnii est terminé. L'application sera bloquée sous peu si il n'est pas renouvelé."
+            : $"Votre abonnement annuel Lonnii se termine dans {Math.Max(0, status.DaysLeft ?? 0)} jour(s), le {status.EndDate?.ToLocalTime():dd/MM/yyyy}.";
+        var answer = MessageBox.Show(this, text + $"\n\nPayer maintenant {Money.Format(status.Price)} par Orange Money ou Moov Money ?",
+            "Abonnement Lonnii", MessageBoxButton.YesNo, status.Expired ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        if (answer == MessageBoxResult.Yes) await Features.Licensing.SubscriptionPayDialog.PayAsync(this, groupe.Id);
+    }
+    private IReadOnlyList<AppNoticeDto> _notices = [];
+
+    private async Task RefreshNoticesAsync()
+    {
+        // From afar this would reach www.lonnii.com, where nginx sends /api/notices to Node: its
+        // 401 ("Authentification échouée") read as an expired session and signed the owner out.
+        if (_session.IsRemote) return;
+
+        try
+        {
+            _notices = (await _session.Api.GetNoticesAsync())?.Notices ?? [];
+        }
+        catch
+        {
+            // An older host (no /api/notices) or a moment without the server: keep what is shown.
+        }
+        ShowNotices();
+    }
+
+    private static string NoticeKey(AppNoticeDto notice) =>
+        $"{notice.Id}:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(notice.Text)))[..12]}";
+
+    private void ShowNotices()
+    {
+        var now = DateTime.UtcNow;
+        var dismissed = App.Settings.DismissedNotices;
+        NoticePanel.Children.Clear();
+        foreach (var notice in _notices.Where(n => n.IsShownAt(now) && !dismissed.Contains(NoticeKey(n))))
+            NoticePanel.Children.Add(NoticeStrip(notice));
+        NoticePanel.Visibility = NoticePanel.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private UIElement NoticeStrip(AppNoticeDto notice)
+    {
+        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(notice.Type switch
+        {
+            "success" => "#10B981",
+            "warning" => "#F59E0B",
+            "danger" => "#EF4444",
+            "news" => "#0D9488",
+            _ => "#3B82F6",
+        });
+        var strip = new Border
+        {
+            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(0x26, color.R, color.G, color.B)),
+            BorderBrush = new System.Windows.Media.SolidColorBrush(color),
+            BorderThickness = new Thickness(4, 0, 0, 1),
+            Padding = new Thickness(12, 5, 8, 5),
+        };
+        var row = new DockPanel();
+        var close = new Button
+        {
+            Content = "✕",
+            ToolTip = notice.Maintenance ? "Masquer jusqu'au prochain démarrage" : "Fermer ce message",
+            Padding = new Thickness(8, 1, 8, 1),
+            Margin = new Thickness(10, 0, 0, 0),
+            Background = System.Windows.Media.Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        close.SetResourceReference(Control.ForegroundProperty, "TextSecondary");
+        close.Click += (_, _) =>
+        {
+            // A maintenance notice comes back at the next start: it matters until the work is done.
+            if (!notice.Maintenance)
+            {
+                App.Settings.DismissedNotices.Add(NoticeKey(notice));
+                if (App.Settings.DismissedNotices.Count > 100) App.Settings.DismissedNotices.RemoveAt(0);
+                App.Settings.Save();
+            }
+            _notices = [.. _notices.Where(n => n != notice)];
+            ShowNotices();
+        };
+        DockPanel.SetDock(close, Dock.Right);
+        row.Children.Add(close);
+        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+        text.Inlines.Add(new System.Windows.Documents.Run(notice.Maintenance ? "Maintenance  " : "Lonnii  ")
+        {
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new System.Windows.Media.SolidColorBrush(color),
+        });
+        text.Inlines.Add(new System.Windows.Documents.Run(notice.Text));
+        row.Children.Add(text);
+        strip.Child = row;
+        return strip;
     }
 
     // --- Remote assistance ---
@@ -502,6 +632,33 @@ public partial class MainWindow : Window
     /// <summary>The nav bar's background is always the dark purple gradient, regardless of
     /// the Windows theme, so it always wants the white-ink mark - never <see cref="AppIcon"/>,
     /// which switches with the OS and would go invisible in light mode.</summary>
+    /// <summary>
+    /// From afar: either the shop's last backup, read only - or, in mode secours (the shop's server is down),
+    /// a blue banner saying sales are being recorded on the Lonnii server for the shop to take in.
+    /// </summary>
+    private void UpdateRemoteBanner()
+    {
+        RemoteBanner.Visibility = _session.IsRemote ? Visibility.Visible : Visibility.Collapsed;
+        if (!_session.IsRemote) return;
+
+        if (_session.Api.ModeSecours)
+        {
+            RemoteBanner.Background = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB));
+            RemoteBannerText.Foreground = Brushes.White;
+            RemoteBannerText.FontWeight = FontWeights.SemiBold;
+            RemoteBannerText.Text = "Mode secours — le serveur de la boutique est injoignable : les ventes sont enregistrées " +
+                                    "sur le serveur en ligne Lonnii, et la boutique les reprendra à son retour.";
+            return;
+        }
+
+        RemoteBanner.SetResourceReference(Border.BackgroundProperty, "AccentLight");
+        RemoteBannerText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+        RemoteBannerText.FontWeight = FontWeights.Normal;
+        var at = _session.RemoteSnapshotAt?.ToLocalTime().ToString("dd/MM/yyyy à HH:mm") ?? "—";
+        RemoteBannerText.Text = $"Accès à distance, en lecture seule : données de la boutique au {at} " +
+                                "(dernière sauvegarde envoyée par le serveur de la boutique).";
+    }
+
     /// <summary>Rebuilds every part of the shell that depends on the current group and privileges.</summary>
     private void BuildShell()
     {
@@ -512,13 +669,9 @@ public partial class MainWindow : Window
 
         StatusUser.Text = _session.DisplayName;
 
-        RemoteBanner.Visibility = _session.IsRemote ? Visibility.Visible : Visibility.Collapsed;
-        if (_session.IsRemote)
-        {
-            var at = _session.RemoteSnapshotAt?.ToLocalTime().ToString("dd/MM/yyyy à HH:mm") ?? "—";
-            RemoteBannerText.Text = $"Accès à distance, en lecture seule : données de la boutique au {at} " +
-                                    "(dernière sauvegarde envoyée par le serveur de la boutique).";
-        }
+        UpdateRemoteBanner();
+        if (_session.IsRemote && _session.Api.ModeSecours && IsLoaded)
+            Lonnii.Client.Features.Ventes.ModeSecoursDialog.Confirm(this, _session);
 
         // A TextBlock with its own colour, not a bare string: a string is wrapped in a TextBlock
         // that takes the theme's text colour (white at night) over the button's, unreadable on gold.
@@ -855,6 +1008,11 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task RefreshNotificationsAsync()
     {
+        // Remote access reads a copy: the shop's alerts are worked out by its own host. On
+        // www.lonnii.com /api/notifications belongs to Node (the web app), whose 401 read as an
+        // expired session and signed the owner out every 20 seconds.
+        if (_session.IsRemote) return;
+
         try
         {
             var response = await _session.Api.GetNotificationsAsync();

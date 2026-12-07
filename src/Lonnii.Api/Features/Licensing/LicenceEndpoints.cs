@@ -258,7 +258,9 @@ public static class LicenceEndpoints
                 now.AddSeconds(-p.LastSeenSecondsAgo)))
             .ToList();
 
-        presence.AddReported(request.GroupId, people, now);
+        presence.AddReported(request.GroupId, people, now, request.Power);
+        // The shop's server is up: no mode secours while it reports.
+        http.RequestServices.GetRequiredService<Lonnii.Api.Features.Remote.SecoursMode>().NoteHost(request.GroupId, null, now);
 
         // Remote assistance opened at the shop: its RustDesk ID for the dashboard's "Connecter", and the
         // record of who opened it, when and for how long. Ages over a day are not believed.

@@ -36,6 +36,9 @@
             <!-- Only when this computer was removed from the espace: an administrator authorises it again here. -->
             <Button x:Name="RegisterButton" Content="Enregistrer ce poste" Visibility="Collapsed"
                     Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="Register_Click" />
+            <!-- Subscription ended: pay the year from here, even locked. -->
+            <Button x:Name="PayButton" Content="Payer l'abonnement" Visibility="Collapsed"
+                    Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="Pay_Click" />
             <Button x:Name="RetryButton" Content="Réessayer" IsDefault="True"
                     Style="{StaticResource PrimaryButton}" Click="Retry_Click" />
         </StackPanel>

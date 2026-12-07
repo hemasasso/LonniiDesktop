@@ -128,9 +128,27 @@ public sealed class RemoteCommandApplier(
     {
         // A copy sent by the Lonnii dashboard is made as the shop's owner - the owner this computer
         // knows, whose id need not match our server's.
-        if (command.Type == RemoteCommandTypes.ProductImport
+        if (command.Type is RemoteCommandTypes.ProductImport or RemoteCommandTypes.EspaceOwner
             && await db.Groupes.AsNoTracking().Where(g => g.Id == groupId).Select(g => g.IdUserAdmin).FirstOrDefaultAsync(ct) is { Length: > 0 } owner)
             command = command with { RequestedBy = owner };
+
+        // A sale made in mode secours: it already happened, so it is taken in whoever sold it - no
+        // membership or privilege check can undo goods that left the shop.
+        if (command.Type == RemoteCommandTypes.VenteSecours)
+        {
+            if (command.SecoursSale is null)
+                return new RemoteCommandResult(RemoteCommandStatuses.Failed, "Vente secours manquante.");
+            var import = await Ventes.SecoursSaleImport.ImportAsync(db, groupId, command.SecoursSale, ct);
+            if (import.Error is not null)
+            {
+                logger.LogWarning("Vente secours {Numero} non reprise : {Error}", command.SecoursSale.NumeroVente, import.Error);
+                return new RemoteCommandResult(RemoteCommandStatuses.Failed, import.Error);
+            }
+            return new RemoteCommandResult(RemoteCommandStatuses.Applied,
+                import.AlreadyThere ? "Déjà reprise."
+                : import.BelowZero.Count > 0 ? "Sous zéro : " + string.Join(", ", import.BelowZero)
+                : null);
+        }
 
         var sender = await privileges.ResolveAsync(command.RequestedBy, groupId, ct);
 
@@ -228,6 +246,11 @@ public sealed class RemoteCommandApplier(
                     await db.SaveChangesAsync(ct);
                     await backups.PushNameAsync(groupId, ct);
                 }
+                break;
+
+            // Sent only by the Lonnii dashboard (never by the apps), as the shop's owner.
+            case RemoteCommandTypes.EspaceOwner:
+                outcome = await Members.OwnerTransfer.ToEmailAsync(db, groupId, command.Name, ct);
                 break;
 
             default:

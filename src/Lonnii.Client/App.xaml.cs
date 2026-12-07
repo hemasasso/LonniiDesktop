@@ -231,6 +231,9 @@ public class ClientSettings
     /// <summary>The identifier last used to sign in, pre-filled on the next start.</summary>
     public string? LastIdentifier { get; set; }
 
+    /// <summary>Lonnii announcements closed on this computer ("id:text-hash", so an edited message shows again).</summary>
+    public List<string> DismissedNotices { get; set; } = [];
+
     /// <summary>This computer's name for the shop's phones (print on a poste); null = Windows name.</summary>
     public string? PosteName { get; set; }
 

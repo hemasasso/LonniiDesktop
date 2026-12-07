@@ -15,7 +15,7 @@
             <StackPanel>
                 <TextBlock Text="Moyens de paiement" Style="{StaticResource PageTitle}" />
                 <TextBlock Style="{StaticResource PageSubtitle}" TextWrapping="Wrap"
-                           Text="Mobile Money, cartes, Google Pay et Apple Pay. Réglages propres à ce poste ; les clés secrètes sont chiffrées." />
+                           Text="Paiement Mobile Money par LigdiCash (Orange Money, Moov Money…). Réglage propre à cet espace et à cet ordinateur : à refaire sur chaque caisse, et pour chaque espace. Le token est chiffré." />
             </StackPanel>
         </Border>
 
@@ -31,7 +31,7 @@
         </Border>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="18,14,10,14">
-            <!-- One card per provider, built in code from PaymentProviderRegistry.Planned. -->
+            <!-- One card per provider, built in code from PaymentProviderRegistry.Offered. -->
             <StackPanel x:Name="Cards" Margin="0,0,8,0" />
         </ScrollViewer>
 

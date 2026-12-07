@@ -331,6 +331,10 @@ public partial class VentesView : UserControl
         // button stays hidden even with an Orange account configured. Its code path is kept.
         PaymentOrangeButton.Visibility = Visibility.Collapsed;
 
+        // LigdiCash set up (or switched off) in Paramètres while Ventes stayed open: back here, the
+        // Opérateur list appears or goes without another click.
+        IsVisibleChanged += (_, _) => { if (IsVisible) UpdateMobileOperatorPanel(); };
+
         OpenCaisseButton.Visibility = _canAddPayment ? Visibility.Visible : Visibility.Collapsed;
         CaisseHistoryButton.Visibility = _canAddPayment && _canViewCaisseHistory ? Visibility.Visible : Visibility.Collapsed;
 
@@ -488,11 +492,71 @@ public partial class VentesView : UserControl
 
             await SetActiveTabAsync(initialTab);
 
-            if (_canAddPayment) await RefreshCaisseStatusAsync();
+            if (_canAddPayment)
+            {
+                await RefreshCaisseStatusAsync();
+                await OfferToRenewLeftOpenCaisseAsync();
+            }
         };
     }
 
     // --- Caisse ---
+
+    /// <summary>
+    /// The cashier forgot to close their caisse and is back after signing in again: once per sign-in,
+    /// a caisse of theirs open for 12 hours or more is offered to be closed (counted, as always) and a
+    /// new one opened. "Non" carries on with it, as before. Not from afar: the owner looking in is not
+    /// the cashier coming back.
+    /// </summary>
+    private async Task OfferToRenewLeftOpenCaisseAsync()
+    {
+        if (_caisseStatus is not { } open || _session.IsRemote || _session.Groupe?.Id is not { } groupId) return;
+        if (_session.LeftOpenCaisseCheckedFor == groupId) return;
+        _session.LeftOpenCaisseCheckedFor = groupId;
+
+        var now = DateTime.UtcNow;
+        if (!CaisseLeftOpen.ShouldAsk(open.DateOuverture, now)) return;
+
+        var opened = CaisseLeftOpen.AsUtc(open.DateOuverture);
+        var when = $"Ouverte le {opened.ToLocalTime():dd/MM/yyyy à HH:mm} (il y a {(int)(now - opened).TotalHours} h).";
+        var owner = Window.GetWindow(this);
+
+        if (!_canCloseCaisse)
+        {
+            MessageBox.Show(owner,
+                when + Environment.NewLine + Environment.NewLine
+                + "Demandez à un responsable de la fermer pour commencer une nouvelle caisse.",
+                "La caisse n'a pas été fermée", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var answer = MessageBox.Show(owner,
+            when + Environment.NewLine + Environment.NewLine
+            + "Voulez-vous la fermer et commencer une nouvelle caisse ?" + Environment.NewLine + Environment.NewLine
+            + "Oui : fermer et ouvrir une nouvelle    Non : continuer avec cette caisse",
+            "La caisse n'a pas été fermée", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes) return;
+
+        var statusDialog = new CaisseStatusDialog(_session, open, canClose: true) { Owner = owner };
+        if (statusDialog.ShowDialog() != true || statusDialog.CloseResult is null)
+        {
+            await RefreshCaisseStatusAsync(); // a retrait may have been made in the dialog
+            return;
+        }
+
+        try
+        {
+            await _session.Api.CloseCaisseAsync(statusDialog.CloseResult);
+            await RefreshCaisseStatusAsync();
+        }
+        catch (ApiException ex)
+        {
+            MessageBox.Show(owner, ex.Message, "Fermer la caisse", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (_caisseStatus is null && _canOpenCaisse) await OpenCaisseAsync();
+    }
 
     /// <summary>Re-fetches the caller's own session and repaints the button. Called on load
     /// and every time the button might otherwise show a session someone closed - or opened -
@@ -987,11 +1051,9 @@ public partial class VentesView : UserControl
         if (index >= 0)
         {
             var existing = _cart[index];
-            if (tracked && existing.Quantity + 1 > product.Quantity)
-            {
-                ShowMessage($"Stock insuffisant pour « {product.Name} ».");
+            if (tracked && existing.Quantity + 1 > product.Quantity
+                && BlockForStock($"Stock insuffisant pour « {product.Name} »."))
                 return;
-            }
 
             _cart[index] = existing with { Quantity = existing.Quantity + 1 };
             RenderCart();
@@ -1005,6 +1067,16 @@ public partial class VentesView : UserControl
             var open = product.QuartsInStock;
             var quarts = FractionsEnabled && product.SellsFractions
                 ? new[] { 3, 2, 1 }.FirstOrDefault(q => q <= open && product.FractionPrice(q) is not null) : 0;
+            if (quarts == 0 && _session.Api.ModeSecours)
+            {
+                // The copy's stock may be minutes old: say it, and sell a whole unit anyway.
+                var wasEmptySecours = _cart.Count == 0;
+                _cart.Add(new CartLine(product, 1, product.Price));
+                RenderCart();
+                BlockForStock($"« {product.Name} » semble épuisé.");
+                AskLivraisonIfFirstItem(wasEmptySecours);
+                return;
+            }
             if (quarts == 0)
             {
                 ShowMessage(open > 0
@@ -1045,7 +1117,7 @@ public partial class VentesView : UserControl
             return;
         }
 
-        var dialog = new MixteQuantityDialog(product) { Owner = Window.GetWindow(this) };
+        var dialog = new MixteQuantityDialog(product) { Owner = Window.GetWindow(this), AllowBeyondStock = _session.Api.ModeSecours };
         if (dialog.ShowDialog() != true) return;
         var wasEmpty = _cart.Count == 0;
 
@@ -1057,17 +1129,32 @@ public partial class VentesView : UserControl
         AskLivraisonIfFirstItem(wasEmpty);
     }
 
+    /// <summary>
+    /// A cart line asks for more than the stock shown. Normally refused; in mode secours the stock
+    /// read from the shop's last backup may be minutes old, so the shortage is said and the sale goes on
+    /// (the shop's server shows what went below zero when it takes the sale in).
+    /// </summary>
+    /// <returns>True when the line must not be added.</returns>
+    private bool BlockForStock(string message)
+    {
+        if (!_session.Api.ModeSecours)
+        {
+            ShowMessage(message);
+            return true;
+        }
+        ShowMessage(message + " Mode secours : vente permise, le stock sera vérifié par la boutique.");
+        return false;
+    }
+
     private void AddMixteLine(ProductDto product, int addQuantity, bool venteEnGros)
     {
         var factor = venteEnGros ? Math.Max(product.FacteurConversion ?? 1, 1) : 1;
         var index = _cart.FindIndex(c => c.Product.Id == product.Id && c.VenteEnGros == venteEnGros);
         var newQuantity = (index >= 0 ? _cart[index].Quantity : 0) + addQuantity;
 
-        if (newQuantity * factor > product.Quantity)
-        {
-            ShowMessage($"Stock insuffisant pour « {product.Name} » : {product.QuantityDisplay} disponible.");
+        if (newQuantity * factor > product.Quantity
+            && BlockForStock($"Stock insuffisant pour « {product.Name} » : {product.QuantityDisplay} disponible."))
             return;
-        }
 
         if (index >= 0)
         {
@@ -1096,11 +1183,9 @@ public partial class VentesView : UserControl
         }
 
         var tracked = !(line.Product.VenteLibre || line.Product.StockIllimite);
-        if (tracked && (newQuantity * line.StockFactor * 4 + line.Quarts) > line.Product.QuartsInStock)
-        {
-            ShowMessage($"Stock insuffisant pour « {line.Product.Name} ».");
+        if (tracked && (newQuantity * line.StockFactor * 4 + line.Quarts) > line.Product.QuartsInStock
+            && BlockForStock($"Stock insuffisant pour « {line.Product.Name} »."))
             return;
-        }
 
         _cart[index] = line with { Quantity = newQuantity };
         RenderCart();
@@ -2307,7 +2392,7 @@ public partial class VentesView : UserControl
             var tracked = !(line.Product.VenteLibre || line.Product.StockIllimite);
             if (!tracked) return wanted;
             var needed = wanted.Quantity * line.StockFactor * 4 + wanted.Quarts;
-            if (needed <= line.Product.QuartsInStock) return wanted;
+            if (needed <= line.Product.QuartsInStock || _session.Api.ModeSecours) return wanted;
             return (line.Product.QuartsInStock / 4 / line.StockFactor, 0);
         }
 
@@ -2679,11 +2764,35 @@ public partial class VentesView : UserControl
         MixtePanel.Visibility = VenteRapideCheck.IsChecked == true && _modePaiement == "mixte"
             ? Visibility.Visible : Visibility.Collapsed;
         UpdateMixte();
+        UpdateMobileOperatorPanel();
 
         // The typed amount is kept while the panel is hidden, so a cashier who glances at
         // Mobile Money and comes back to Espèces does not have to type it again. What must not
         // survive is the avoir choice, and nothing reads the amount while the panel is hidden.
         if (!relevant) MonnaieAvoirCheck.IsChecked = false;
+    }
+
+    /// <summary>This espace's active, filled-in LigdiCash accounts on this computer; empty = Mobile Money
+    /// is recorded as it always was. Read each time: Paramètres may have changed them meanwhile.</summary>
+    private List<PaymentProviderSettings> LigdiCashAccounts()
+    {
+        var provider = PaymentProviderRegistry.Get(PaymentProviderIds.MobileMoney);
+        return provider is null ? []
+            : PaymentProviderRegistry.EnabledAccounts(_session.Groupe?.Id, PaymentProviderIds.MobileMoney).Where(provider.IsConfigured).ToList();
+    }
+
+    /// <summary>Shows the Opérateur list under the payment buttons for Mobile Money and Mixte when
+    /// LigdiCash is set up here. The choice stays as the cashier left it from one sale to the next.</summary>
+    private void UpdateMobileOperatorPanel()
+    {
+        var mobile = VenteRapideCheck.IsChecked == true && _modePaiement is "mobile_money" or "mixte";
+        var show = mobile && LigdiCashAccounts().Count > 0;
+        if (show && MobileOperatorCombo.Items.Count == 0)
+        {
+            MobileOperatorCombo.ItemsSource = MobileOperator.All;
+            MobileOperatorCombo.SelectedIndex = 0;
+        }
+        MobileOperatorPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void PaymentMode_Click(object sender, RoutedEventArgs e)
@@ -2903,20 +3012,24 @@ public partial class VentesView : UserControl
         if (!isFacture && _modePaiement != "mixte") mobileDue = Math.Min(montantPaye, total);
         if (!isFacture && (_modePaiement == "mobile_money" || (_modePaiement == "mixte" && mobileDue > 0)))
         {
-            var accounts = PaymentProviderRegistry.EnabledAccounts(PaymentProviderIds.MobileMoney);
+            // No active, filled-in LigdiCash account on this computer: Mobile Money is recorded
+            // as it always was. With one, the operator picked under the payment buttons decides:
+            // "Autre" records it without LigdiCash, Orange / Moov open the charge window.
             var provider = PaymentProviderRegistry.Get(PaymentProviderIds.MobileMoney);
-            if (provider is not null && accounts.Count > 0)
+            var accounts = LigdiCashAccounts();
+            var op = MobileOperatorCombo.SelectedItem as MobileOperator ?? MobileOperator.All[0];
+            if (provider is not null && accounts.Count > 0 && op.ThroughLigdiCash)
             {
                 var reference = $"V-{DateTime.Now:yyyyMMddHHmmss}";
                 var dialog = new MobileMoneyPaymentDialog(
-                    mobileDue, accounts, provider, reference, Window.GetWindow(this));
+                    mobileDue, accounts, provider, reference, Window.GetWindow(this), op);
                 if (dialog.ShowDialog() != true) return;
             }
         }
 
         if (!isFacture && _modePaiement == "orange_money")
         {
-            var accounts = PaymentProviderRegistry.EnabledAccounts(PaymentProviderIds.OrangeMoney);
+            var accounts = PaymentProviderRegistry.EnabledAccounts(_session.Groupe?.Id, PaymentProviderIds.OrangeMoney);
             var provider = PaymentProviderRegistry.Get(PaymentProviderIds.OrangeMoney);
             if (provider is not null && accounts.Count > 0)
             {
@@ -2933,6 +3046,9 @@ public partial class VentesView : UserControl
             AvecConsigne: ChargeConsigne, Livraison: charges.Livraison,
             EmballagesRendus: EmballagesSuivi ? EmballagesRendus : 0,
             Retours: _retours.Count > 0 ? _retours : null);
+
+        // Mode secours: the person says once that they checked the shop no longer sells on its server.
+        if (!ModeSecoursDialog.Confirm(Window.GetWindow(this), _session)) return;
 
         SetBusy(true);
         try

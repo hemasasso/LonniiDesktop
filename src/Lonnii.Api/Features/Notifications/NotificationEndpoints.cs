@@ -77,6 +77,7 @@ public static class NotificationEndpoints
         items.AddRange(await CaisseAsync(groupId, userId, isAdmin, db, ct));
         if (isAdmin)
         {
+            if (await SecoursAsync(groupId, db, ct) is { } secours) items.Add(secours);
             items.AddRange(await StockAsync(groupId, db, ct));
             if (await BackupAsync(groupId, db, ct) is { } backup) items.Add(backup);
         }
@@ -91,8 +92,10 @@ public static class NotificationEndpoints
         string groupId, string userId, bool isAdmin, LonniiDbContext db, CancellationToken ct)
     {
         var todayStart = DateTime.Today.ToUniversalTime();
+        // The "Mode secours" session has its own alert (SecoursAsync).
         var query = db.Caisses.AsNoTracking()
-            .Where(c => c.GroupId == groupId && c.Status == CaisseStatus.Open && c.DateOuverture < todayStart);
+            .Where(c => c.GroupId == groupId && c.Status == CaisseStatus.Open && c.DateOuverture < todayStart
+                        && c.UserId != Lonnii.Shared.Contracts.ModeSecours.AccountId);
         if (!isAdmin) query = query.Where(c => c.UserId == userId);
 
         var open = await query.OrderBy(c => c.DateOuverture).ToListAsync(ct);
@@ -102,6 +105,39 @@ public static class NotificationEndpoints
             $"Ouverte le {c.DateOuverture.ToLocalTime():dd/MM/yyyy à HH:mm}.",
             // Only someone else's till can be force-closed; one's own is closed by counting it.
             "ventes", c.UserId == userId ? null : c.Id.ToString()));
+    }
+
+    /// <summary>
+    /// Sales made in mode secours (on the Lonnii server while this server was down), taken in here and
+    /// waiting in the open "Mode secours" session: how many, how much, and which products went below
+    /// zero - for an admin to count the money and close the session. Pushed to admins' phones too.
+    /// </summary>
+    private static async Task<NotificationDto?> SecoursAsync(string groupId, LonniiDbContext db, CancellationToken ct)
+    {
+        var caisse = await db.Caisses.AsNoTracking()
+            .Where(c => c.GroupId == groupId && c.Status == CaisseStatus.Open
+                        && c.UserId == Lonnii.Shared.Contracts.ModeSecours.AccountId)
+            .Select(c => new { c.Id, c.DateOuverture })
+            .FirstOrDefaultAsync(ct);
+        if (caisse is null) return null;
+
+        // Summed here, not in SQL: SQLite cannot aggregate decimals.
+        var ventes = await db.Ventes.AsNoTracking()
+            .Where(v => v.GroupId == groupId && v.CaisseId == caisse.Id && v.StatutPaiement != StatutPaiement.Annule)
+            .Select(v => new { v.MontantTotal, v.DateVente })
+            .ToListAsync(ct);
+        if (ventes.Count == 0) return null;
+
+        var belowZero = await db.Products.AsNoTracking()
+            .Where(p => p.GroupId == groupId && p.DeletedAt == null && !p.VenteLibre && !p.StockIllimite && p.Quantity < 0)
+            .OrderBy(p => p.Name).Select(p => p.Name).ToListAsync(ct);
+
+        var total = ventes.Sum(v => v.MontantTotal);
+        var message = $"{ventes.Count} vente(s), {total:N0} au total, faites du {ventes.Min(v => v.DateVente).ToLocalTime():dd/MM à HH:mm} " +
+                      $"au {ventes.Max(v => v.DateVente).ToLocalTime():dd/MM à HH:mm} pendant que le serveur de la boutique était injoignable. " +
+                      (belowZero.Count > 0 ? $"Sous zéro : {Names(belowZero)}. " : "") +
+                      "Comptez l'argent puis fermez la session « Mode secours ».";
+        return new NotificationDto("caisse", "danger", "Ventes du mode secours à vérifier", message, "ventes", caisse.Id.ToString());
     }
 
     /// <summary>Out of stock and low stock, one line each, naming the first few products.

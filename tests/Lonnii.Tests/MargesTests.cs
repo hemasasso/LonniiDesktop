@@ -154,6 +154,7 @@ public class MargesTests : IAsyncLifetime
         Assert.Equal(2, marges.NombreVentes);
         Assert.Equal(1, marges.EstimatedLines);
         Assert.Equal(1300m, marges.EstimatedRevenue);
+        Assert.Equal(1, marges.FixableEstimatedLines);   // Jus still exists: entering its price fixes it
 
         // MCV = 3 800 − 2 200 − 100 variable = 1 500; seuil = 300 fixed ÷ (1 500 / 3 800) = 760.
         Assert.Equal(1500m, marges.MargeCoutsVariables);
@@ -214,6 +215,10 @@ public class MargesTests : IAsyncLifetime
         Assert.Equal(MargeCostSources.Estime, print.CostSource);
         Assert.Equal("Sans catégorie", print.Categorie);
         Assert.Null(print.ProductId);
+
+        // Gourde's price says nothing about the print: the estimate cannot be corrected.
+        Assert.Equal(1, marges.EstimatedLines);
+        Assert.Equal(0, marges.FixableEstimatedLines);
 
         Assert.Equal(1200m, Assert.Single(marges.Products, p => p.Nom == "Portable").Cost);
         Assert.Equal(9000m, Assert.Single(marges.Products, p => p.Nom == "Jonny Walker").Cost);

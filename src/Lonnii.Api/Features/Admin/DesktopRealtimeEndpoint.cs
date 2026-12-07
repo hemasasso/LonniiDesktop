@@ -23,7 +23,8 @@ public static class DesktopRealtimeEndpoint
 
     public static async Task<IResult> GetAsync(
         int? hours, LonniiDbContext db, ShopPresence presence, ShopConnectionLog connections,
-        AssistanceSessions assistance, CancellationToken ct)
+        AssistanceSessions assistance, Lonnii.Api.Features.Remote.SecoursMode secours,
+        Lonnii.Api.Features.Remote.RemoteCommandStore commands, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         var window = hours is 1 or 6 ? hours.Value : 24;
@@ -70,7 +71,11 @@ public static class DesktopRealtimeEndpoint
                 return new RealtimeShopDto(
                     id, NameOf(id), g?.Mode, g?.PhoneOnly ?? false, g?.IsDeleted ?? true,
                     theirs.Count(p => p.Online), theirs.Count, last,
-                    reported is { } r && now - r <= HostOnlineWindow, reported);
+                    reported is { } r && now - r <= HostOnlineWindow, reported)
+                {
+                    HostPower = presence.HostPowerOf(id),
+                    Secours = SecoursOf(id, secours, commands, now),
+                };
             })
             .OrderByDescending(s => s.OnlineCount).ThenByDescending(s => s.HostOnline).ThenByDescending(s => s.LastActivity)
             .ToList();
@@ -92,12 +97,31 @@ public static class DesktopRealtimeEndpoint
                 a.Platform, a.OpenedAt, a.EndedAt(now), a.IsOpenAt(now)))
             .ToList();
         // A shop known only from the assistance record (its names were needed above) gets no card of its own.
-        shops = shops.Where(s => s.OnlineCount > 0 || s.PeopleCount > 0 || s.HostOnline).ToList();
+        shops = shops.Where(s => s.OnlineCount > 0 || s.PeopleCount > 0 || s.HostOnline || s.Secours is not null).ToList();
 
         return Results.Ok(new DesktopRealtimeDto(now, window, (int)ShopPresence.OnlineWindow.TotalSeconds, totals, shops, people)
         {
             Assistance = sessions,
         });
+    }
+
+    /// <summary>
+    /// Mode secours for the shop's card: on now, its current or last outage with sales, and how many of
+    /// those sales still wait for the shop's server. Null when the shop never used it and is not in it.
+    /// </summary>
+    private static SecoursShopDto? SecoursOf(string groupId, Lonnii.Api.Features.Remote.SecoursMode secours,
+        Lonnii.Api.Features.Remote.RemoteCommandStore commands, DateTime now)
+    {
+        if (!Guid.TryParse(groupId, out _)) return null;
+        // "On" as soon as the shop's own tills may sell in it (the shorter at-shop delay).
+        var active = secours.IsActive(groupId, now, atShop: true);
+        var last = secours.Episodes(groupId).LastOrDefault();
+        var waiting = last is null ? 0 : commands.Pending(groupId).Count(c => c.Type == Lonnii.Shared.Contracts.RemoteCommandTypes.VenteSecours);
+        // An outage over for more than a week, fully taken in, is old news.
+        if (!active && (last is null || (last.EndedAt is { } ended && now - ended > TimeSpan.FromDays(7) && waiting == 0)))
+            return null;
+        return new SecoursShopDto(active, secours.LastHeard(groupId), last?.StartedAt, last?.LastSaleAt, last?.EndedAt,
+            last?.Sales ?? 0, last?.Amount ?? 0, waiting);
     }
 
     /// <summary>The same person across devices and kinds: by email, which is the same on our server and at
@@ -158,7 +182,21 @@ public sealed record RealtimeTotalsDto(
 /// <param name="HostOnline">The shop's host reported to us in the last few minutes: it is on and has internet.</param>
 public sealed record RealtimeShopDto(
     string Id, string Name, string? Mode, bool PhoneOnly, bool Deleted, int OnlineCount, int PeopleCount,
-    DateTime LastActivity, bool HostOnline, DateTime? HostReportedAt);
+    DateTime LastActivity, bool HostOnline, DateTime? HostReportedAt)
+{
+    /// <summary>The host's last word on sleep (Modern Standby, screen kept on, on battery); null from older versions.</summary>
+    public Lonnii.Shared.Contracts.HostPowerDto? HostPower { get; init; }
+
+    /// <summary>Mode secours: on now, or used in the last week; null otherwise.</summary>
+    public SecoursShopDto? Secours { get; init; }
+}
+
+/// <param name="Active">Sales from "i" mode are being rung up on our server right now.</param>
+/// <param name="HostLastHeard">When the shop's server last talked to us.</param>
+/// <param name="Waiting">Sales of the outage not yet taken in by the shop's server.</param>
+public sealed record SecoursShopDto(
+    bool Active, DateTime? HostLastHeard, DateTime? StartedAt, DateTime? LastSaleAt, DateTime? EndedAt,
+    int Sales, decimal Amount, int Waiting);
 
 public sealed record RealtimePersonDto(
     string ShopId, string ShopName, string? UserId, string? UserEmail, string? UserName, bool Online,

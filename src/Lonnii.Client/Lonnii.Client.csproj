@@ -8,6 +8,7 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.12" />
     <PackageReference Include="LiveChartsCore.SkiaSharpView.WPF" Version="2.0.5" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
     <PackageReference Include="System.IO.Ports" Version="10.0.0" />
   </ItemGroup>
 
@@ -34,6 +35,10 @@
 
     <!-- Yellow bolt mark, no black ink, for the always-dark top nav bar. -->
     <Resource Include="Assets\icon-dark.png" />
+
+    <!-- Operator logos for the Mobile Money window (orange-money.png, moov-money.png), the official
+         files from the operators / LigdiCash. Missing = a coloured badge stands in. -->
+    <Resource Include="Assets\Payments\*.png" />
   </ItemGroup>
 
 </Project>

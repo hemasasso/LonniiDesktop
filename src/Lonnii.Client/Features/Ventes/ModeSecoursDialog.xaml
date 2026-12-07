@@ -1,0 +1,38 @@
+<Window x:Class="Lonnii.Client.Features.Ventes.ModeSecoursDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Mode secours"
+        SizeToContent="Height" Width="480"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource Surface}">
+
+    <DockPanel>
+
+        <Border DockPanel.Dock="Top" Padding="20,14" Background="{DynamicResource AccentLight}"
+                BorderBrush="{DynamicResource Accent}" BorderThickness="0,0,0,1">
+            <TextBlock Text="Serveur de la boutique injoignable" Style="{StaticResource PageTitle}" />
+        </Border>
+
+        <Border DockPanel.Dock="Bottom" Padding="20,12"
+                Background="{DynamicResource SurfaceAlt}"
+                BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Annuler" IsCancel="True" Margin="0,0,8,0"
+                        Style="{StaticResource SecondaryButton}" />
+                <Button Content="J'ai vérifié, continuer" IsDefault="True"
+                        Style="{StaticResource PrimaryButton}" Click="Continue_Click" />
+            </StackPanel>
+        </Border>
+
+        <StackPanel Margin="20,16">
+            <TextBlock TextWrapping="Wrap" Margin="0,0,0,10"
+                       Text="Les ventes passent en mode secours : elles sont enregistrées sur le serveur en ligne Lonnii, et le serveur de la boutique les reprendra à son retour." />
+            <TextBlock TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,10"
+                       Text="Avant de vendre, vérifiez avec la boutique qu'elle ne vend plus sur son serveur, sinon le stock peut être faux." />
+            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextSecondary}"
+                       Text="Seules les ventes et leurs paiements sont possibles. Le stock affiché peut avoir quelques minutes de retard : une rupture est signalée, pas bloquée. Le propriétaire est averti de chaque vente faite en mode secours." />
+        </StackPanel>
+    </DockPanel>
+</Window>

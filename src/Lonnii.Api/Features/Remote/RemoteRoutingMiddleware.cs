@@ -122,11 +122,25 @@ public sealed class RemoteRoutingMiddleware(RequestDelegate next)
             return;
         }
 
-        if (!readOnly && !isCommand)
+        // Mode secours: the shop's server is silent, so a new sale is rung up here, on the copy, with a
+        // number of its own series - the cashier gets a real receipt - and handed to the shop's server for
+        // when it is back (see SecoursMode). Every other change is still kept for the shop, as below.
+        var secoursOn = http.RequestServices.GetRequiredService<SecoursMode>() is var secours && secours.IsActive(session.GroupId, DateTime.UtcNow, secours.AtShop(session.GroupId, http.Request));
+        var secoursSale = !readOnly && IsNewSale(http.Request) && secoursOn;
+        // Every answer says whether mode secours is on, so the apps show or drop its banner as it changes.
+        http.Response.OnStarting(() =>
+        {
+            http.Response.Headers[ModeSecours.Header] = secoursOn ? "1" : "0";
+            return Task.CompletedTask;
+        });
+
+        if (!readOnly && !isCommand && !secoursSale)
         {
             await QueueAsync(http, session, commands, ct);
             return;
         }
+
+        if (secoursSale) http.Items[SecoursMode.ItemKey] = true;
 
         var replica = await replicas.EnsureAsync(session.GroupId, ct);
         if (replica is null)
@@ -146,6 +160,11 @@ public sealed class RemoteRoutingMiddleware(RequestDelegate next)
 
         await next(http);
     }
+
+    /// <summary>A new sale: <c>POST /api/ventes</c> itself, not a payment or anything below it.</summary>
+    private static bool IsNewSale(HttpRequest request) =>
+        HttpMethods.IsPost(request.Method)
+        && string.Equals(request.Path.Value?.TrimEnd('/'), "/api/ventes", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Keeps a change for the shop's host, or says why it cannot be made from afar.</summary>
     /// <returns>False when refused (the refusal is already written).</returns>

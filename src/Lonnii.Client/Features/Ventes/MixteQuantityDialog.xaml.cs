@@ -13,6 +13,9 @@ public partial class MixteQuantityDialog : Window
     private readonly ProductDto _product;
     private readonly int _factor;
 
+    /// <summary>Mode secours: a quantity beyond the stock shown is let through (the cart warns).</summary>
+    public bool AllowBeyondStock { get; init; }
+
     public int QuantiteGros { get; private set; }
     public int QuantiteDetail { get; private set; }
 
@@ -55,7 +58,8 @@ public partial class MixteQuantityDialog : Window
         }
 
         var baseUnitsNeeded = gros * _factor + detail;
-        if (baseUnitsNeeded > _product.Quantity)
+        // In mode secours the stock shown may be old: VentesView says so instead of refusing.
+        if (baseUnitsNeeded > _product.Quantity && !AllowBeyondStock)
         {
             Fail($"Stock insuffisant : {_product.QuantityDisplay} disponible.", GrosBox);
             return;

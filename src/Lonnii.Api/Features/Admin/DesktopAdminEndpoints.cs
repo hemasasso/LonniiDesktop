@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Lonnii.Api.Features.Backup;
 using Lonnii.Api.Features.Licensing;
+using Lonnii.Api.Features.Platform;
 using Lonnii.Data;
 using Lonnii.Data.Entities;
 using Lonnii.Shared.Contracts;
@@ -69,6 +70,13 @@ public static partial class DesktopAdminEndpoints
         group.MapGet("/analytics", AnalyticsAsync).RequireDashboardPermission(ViewPermission);
         // Every shop's contracts ("Abonnements"): read with desktop.view, changed by owner and super admins.
         group.MapDesktopSubscriptions();
+        // Hands the shop's "Admin général" to another member: owner and super admins, password re-typed.
+        group.MapDesktopOwner();
+        // Lonnii's own settings (dashboard Paramètres) and the server's health.
+        group.MapPlatformSettings();
+        // WhatsApp reminders: Meta setup, each shop's switch, price, month and payment.
+        Lonnii.Api.Features.Reminders.ReminderEndpoints.MapWhatsAppAdmin(group);
+        Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayAdmin(group);
 
         group.MapDelete("/shops/{id}/devices/{deviceId}", RevokeDeviceAsync)
             .RequireDashboardPermission(ManageDevicesPermission);
@@ -377,9 +385,10 @@ public static partial class DesktopAdminEndpoints
 
         // Sums and sorts on money are done here, not in the database: a cloud copy is SQLite, which
         // cannot add or order decimals (the query failed with a 500). A month of one shop's sales is small.
+        // A cancelled sale is no sale: left out everywhere, as the shop's own Caisse and Ventes screens do.
         var sales = await data.Ventes.AsNoTracking()
-            .Where(v => v.GroupId == id && v.DateVente >= today.AddDays(-30))
-            .Select(v => new { v.DateVente, v.MontantTotal, v.ServeurNom, v.ClientNom, v.ClientTelephone, v.CaisseId })
+            .Where(v => v.GroupId == id && v.DateVente >= today.AddDays(-30) && v.StatutPaiement != StatutPaiement.Annule)
+            .Select(v => new { v.Id, v.DateVente, v.MontantTotal, v.ServeurNom, v.ClientNom, v.ClientTelephone, v.CaisseId, v.CreatedBy })
             .ToListAsync(ct);
 
         PeriodStatsDto Period(DateTime from, DateTime? to = null)
@@ -404,7 +413,7 @@ public static partial class DesktopAdminEndpoints
             .ToList();
 
         var items = await data.VenteItems.AsNoTracking()
-            .Where(i => i.Vente!.GroupId == id && i.Vente.DateVente >= from)
+            .Where(i => i.Vente!.GroupId == id && i.Vente.DateVente >= from && i.Vente.StatutPaiement != StatutPaiement.Annule)
             .Select(i => new { i.NomProduit, i.Quantite, i.PrixTotal })
             .ToListAsync(ct);
         var topProducts = items
@@ -429,10 +438,20 @@ public static partial class DesktopAdminEndpoints
             .OrderByDescending(c => c.DateOuverture)
             .Take(100)
             .ToListAsync(ct);
+        // A caisse's sales by the shop's own rule (CaisseEndpoints.SessionSales): those booked to it, and
+        // the cashier's other sales while it was open - a sale rung up from afar or before a reopening is
+        // not always booked to the session, yet the shop counts it there. Never a mode secours sale.
+        var secoursCaisses = caisseRows.Where(c => c.UserId == ModeSecours.AccountId).Select(c => c.Id).ToHashSet();
+        var claimed = new HashSet<string>();
         var caisses = caisseRows
             .Select(c =>
             {
-                var of = sales.Where(v => v.CaisseId == c.Id).ToList();
+                var of = sales.Where(v => v.CaisseId == c.Id
+                    || (v.CreatedBy == c.UserId && c.UserId != ModeSecours.AccountId
+                        && v.DateVente >= c.DateOuverture && (c.DateFermeture == null || v.DateVente <= c.DateFermeture)
+                        && !(v.CaisseId is { } other && secoursCaisses.Contains(other))))
+                    .ToList();
+                claimed.UnionWith(of.Select(v => v.Id));
                 var open = c.DateFermeture == null;
                 return new AdminCaisseDto(
                     c.Id, string.IsNullOrWhiteSpace(c.UserName) ? "?" : c.UserName, c.DateOuverture, c.DateFermeture,
@@ -443,6 +462,10 @@ public static partial class DesktopAdminEndpoints
                     open ? null : c.Ecart, c.EcartResolved, c.EcartResolvedBy, c.EcartResolvedAt, c.EcartResolutionNote);
             })
             .ToList();
+
+        // The period's sales that no caisse above counts: sold with no caisse open ("Vendre sans caisse"),
+        // or by someone whose session is not in the list. Shown so the caisses and the totals add up.
+        var withoutCaisse = sales.Where(v => v.DateVente >= from && !claimed.Contains(v.Id)).ToList();
 
         var products = await data.Products.AsNoTracking().CountAsync(p => p.GroupId == id, ct);
         var lowStock = await data.Products.AsNoTracking()
@@ -484,7 +507,8 @@ public static partial class DesktopAdminEndpoints
             Period: Period(from),
             Buyers: buyers,
             AnonymousSales: anonymous,
-            Caisses: caisses);
+            Caisses: caisses,
+            WithoutCaisse: new PeriodStatsDto(withoutCaisse.Count, withoutCaisse.Sum(v => v.MontantTotal)));
     }
 
     /// <summary>The backup store only accepts GUID-shaped ids; one odd row in the shared table
@@ -1035,7 +1059,8 @@ public sealed record ShopActivityDto(
     PeriodStatsDto? Period = null,
     int Buyers = 0,
     int AnonymousSales = 0,
-    IReadOnlyList<AdminCaisseDto>? Caisses = null)
+    IReadOnlyList<AdminCaisseDto>? Caisses = null,
+    PeriodStatsDto? WithoutCaisse = null)
 {
     public static ShopActivityDto None(string message)
     {

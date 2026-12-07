@@ -143,7 +143,10 @@ public sealed class RemoteCommandStore
 
             for (var i = 0; i < all.Count; i++)
             {
-                if (all[i].Status == RemoteCommandStatuses.Pending && now - all[i].RequestedAt > Lifetime)
+                // A sale made in mode secours never expires: the money was taken and the goods are gone,
+                // however long the shop's server stays away.
+                if (all[i].Status == RemoteCommandStatuses.Pending && now - all[i].RequestedAt > Lifetime
+                    && all[i].Type != RemoteCommandTypes.VenteSecours)
                 {
                     all[i] = all[i] with
                     {

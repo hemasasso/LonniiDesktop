@@ -38,11 +38,12 @@ public partial class ConfigurationView : UserControl
         Show(ConsumptionPanel, Priv.Gestion.ViewConsommation);
         Show(EspaceDataPanel, Priv.Gestion.ManageDonneesEspace);
         ActivityPanel.Visibility = _session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+        RemindersPanel.Visibility = _session.IsAdmin && !_session.IsRemote ? Visibility.Visible : Visibility.Collapsed;
 
         // Whichever section comes first on screen should not open with a gap above it.
         var first = new FrameworkElement[]
         {
-            ConnexionPanel, ActivityPanel, CurrencyPanel, VentesSettingsPanel, StockSettingsPanel, ReceiptSettingsPanel,
+            ConnexionPanel, ActivityPanel, CurrencyPanel, VentesSettingsPanel, StockSettingsPanel, RemindersPanel, ReceiptSettingsPanel,
             PosteNamePanel, DeviceModePanel, CustomerDisplaySettingsPanel,
             BilanSettingsPanel, ConsumptionPanel, EspaceDataPanel,
         }.FirstOrDefault(p => p.Visibility == Visibility.Visible);
@@ -54,6 +55,7 @@ public partial class ConfigurationView : UserControl
         FillDeviceMode();
         if (_session.Can(Priv.Gestion.ViewConsommation)) PopulateConsumptionYears();
         if (_session.Can(Priv.Gestion.ViewConnexion)) _ = LoadConnexionAsync();
+        if (RemindersPanel.Visibility == Visibility.Visible) _ = LoadRemindersAsync();
     }
 
     /// <summary>The name phones show for this computer in "Imprimer sur un poste". Kept on this
@@ -216,6 +218,9 @@ public partial class ConfigurationView : UserControl
                 : null;
             ConnexionList.Children.Add(ConnexionRow(colorKey, nom, etat,
                 string.Join(" · ", new[] { serveur.Detail, contact }.Where(t => !string.IsNullOrEmpty(t)))));
+
+            if (serveur.Role == ConnexionRoles.Boutique && connexion.Power is { } power)
+                ConnexionList.Children.Add(PowerRow(power));
         }
 
         if (!connexion.Active)
@@ -227,6 +232,61 @@ public partial class ConfigurationView : UserControl
             note.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
             ConnexionList.Children.Add(note);
         }
+    }
+
+    /// <summary>
+    /// The shop's server and sleep: it keeps itself awake (the screen still turns off), except on a
+    /// Modern Standby laptop, which may stop when its screen turns off - for those, "Garder l'écran allumé".
+    /// </summary>
+    private UIElement PowerRow(HostPowerDto power)
+    {
+        var risky = power.ModernStandby && !power.ScreenHeld;
+        var (colorKey, etat) = !power.KeepAwake ? ("Danger", "Peut se mettre en veille")
+            : risky ? ("Warning", "Veille moderne")
+            : ("Success", "Toujours éveillé");
+
+        var lines = new List<string>();
+        if (!power.KeepAwake)
+            lines.Add("Windows a refusé de garder cet ordinateur éveillé : vérifiez ses paramètres d'alimentation.");
+        else if (power.ModernStandby && power.ScreenHeld)
+            lines.Add("Ordinateur à veille moderne : l'écran est gardé allumé pour que le serveur ne s'arrête pas. Vous pouvez baisser la luminosité.");
+        else if (risky)
+            lines.Add("Ordinateur à veille moderne : le serveur peut s'arrêter quand l'écran s'éteint. Si le tableau de bord le montre « silencieux », gardez l'écran allumé.");
+        else
+            lines.Add("Le serveur reste éveillé ; l'écran s'éteint normalement.");
+        if (power.LidPresent) lines.Add("Ne fermez pas le couvercle de l'ordinateur serveur : il se mettrait en veille.");
+        if (power.OnBattery == true) lines.Add("Sur batterie : branchez-le, Windows le mettra en veille quand la batterie sera faible.");
+
+        var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        panel.Children.Add(ConnexionRow(colorKey, "Mise en veille du serveur", etat, string.Join(" ", lines)));
+
+        // Offered on Modern Standby computers (or to undo it), to whoever may change this computer's settings.
+        if ((power.ModernStandby || power.KeepScreenOn) && _session.Can(Priv.Gestion.ManagePoste))
+        {
+            var button = new Button
+            {
+                Content = power.KeepScreenOn ? "Laisser l'écran s'éteindre" : "Garder l'écran allumé",
+                HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(19, 0, 0, 0),
+            };
+            button.SetResourceReference(StyleProperty, "SecondaryButton");
+            button.Click += async (_, _) =>
+            {
+                button.IsEnabled = false;
+                try
+                {
+                    await _session.Api.SetKeepScreenOnAsync(!power.KeepScreenOn);
+                    await LoadConnexionAsync();
+                }
+                catch (ApiException ex)
+                {
+                    button.IsEnabled = true;
+                    MessageBox.Show(Window.GetWindow(this), ex.Message, "Lonnii", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+            panel.Children.Add(button);
+        }
+
+        return panel;
     }
 
     private UIElement ConnexionRow(string colorKey, string nom, string etat, string? detail)

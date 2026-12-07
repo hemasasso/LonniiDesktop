@@ -159,6 +159,44 @@ public class DesktopRealtimeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_hosts_word_on_sleep_reaches_the_dashboard_and_an_older_host_sends_none()
+    {
+        var laptop = new HostPowerDto(Supported: true, KeepAwake: true, ModernStandby: true, KeepScreenOn: false,
+            ScreenHeld: false, OnBattery: true, LidPresent: true);
+        await _client.PostAsJsonAsync("/api/licence/presence", new PresenceReportRequest(Shop, "host-pc", [], null, laptop));
+
+        var shop = Assert.Single((await Realtime()).Shops);
+        Assert.Equal(laptop, shop.HostPower);
+
+        // A host before this version says nothing: what an earlier report said is not kept as if current.
+        await _client.PostAsJsonAsync("/api/licence/presence", new PresenceReportRequest(Shop, "host-pc", []));
+        Assert.Null(Assert.Single((await Realtime()).Shops).HostPower);
+    }
+
+    [Fact]
+    public void Keep_screen_on_is_remembered_by_the_computer_and_our_server_reports_not_supported()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "lonnii-power-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<Lonnii.Api.Features.Infrastructure.HostPower>.Instance;
+            var power = new Lonnii.Api.Features.Infrastructure.HostPower(folder, enabled: false, logger);
+            Assert.False(power.Status().Supported);
+            Assert.False(power.Status().KeepAwake);
+
+            power.SetKeepScreenOn(true);
+            var again = new Lonnii.Api.Features.Infrastructure.HostPower(folder, enabled: false, logger);
+            Assert.True(again.Status().KeepScreenOn);
+            Assert.False(again.Status().ScreenHeld); // asked nothing of Windows
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Someone_idle_for_a_few_minutes_is_listed_but_not_online()
     {
         await _client.PostAsJsonAsync("/api/licence/presence",

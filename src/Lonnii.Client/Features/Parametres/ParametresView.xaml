@@ -125,8 +125,7 @@
                     </Border>
                 </StackPanel>
 
-                <!-- Moyens de paiement: Mobile Money, cartes, Google Pay, Apple Pay. Built but hidden until
-                     a provider is wired - see PaymentProviderRegistry.SettingsVisible. -->
+                <!-- Moyens de paiement: LigdiCash (Mobile Money). Admins only; see PaymentProviderRegistry.SettingsVisible. -->
                 <StackPanel x:Name="PaymentSettingsPanel" Visibility="Collapsed">
                     <TextBlock Text="MOYENS DE PAIEMENT" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
                     <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"
@@ -135,9 +134,9 @@
                             <Button DockPanel.Dock="Right" Content="Configurer" VerticalAlignment="Center"
                                     Style="{StaticResource SecondaryButton}" Click="OpenPaymentProviders_Click" />
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="Paiements non espèces" FontWeight="SemiBold" />
+                                <TextBlock Text="Mobile Money par LigdiCash" FontWeight="SemiBold" />
                                 <TextBlock Style="{StaticResource PageSubtitle}" TextWrapping="Wrap"
-                                           Text="Mobile Money, cartes Visa / Mastercard, Google Pay, Apple Pay." />
+                                           Text="Orange Money, Moov Money… encaissés directement depuis la caisse. Non configuré : Mobile Money s'enregistre comme aujourd'hui." />
                             </StackPanel>
                         </DockPanel>
                     </Border>

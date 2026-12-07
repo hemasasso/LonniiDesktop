@@ -47,6 +47,12 @@ PGPASSFILE=/root/.pgpass "$PG/pg_dump" -h localhost -U "$DB_USER" -Fc -f "$parti
 "$PG/pg_restore" --list "$partial" > /dev/null
 mv "$partial" "$DEST/db-$STAMP.dump"
 
+# For the dashboard's Paramètres > Santé: when the last good dump was made, and when AWS last took its copy
+# (status left by deploy/aws/lonnii-oci-mirror.sh). Only the stamps' dates are read by the API.
+install -d -m 755 -o lonnii -g lonnii "$DATA_DIR/status" 2>/dev/null || mkdir -p "$DATA_DIR/status"
+touch "$DATA_DIR/status/db-backup.stamp"
+[ -f /var/lib/lonnii-mirror/aws-status ] && touch -r /var/lib/lonnii-mirror/aws-status "$DATA_DIR/status/aws-copy.stamp"
+
 if [ "$QUICK" = 1 ]; then
   find "$DEST" -maxdepth 1 -type f -name 'db-*.dump' ! -name "db-*-$NIGHTLY_HHMM.dump" -mtime +"$QUICK_KEEP_DAYS" -delete
   log "done (quick): latest dump $(du -h "$DEST/db-$STAMP.dump" | cut -f1)"

@@ -37,6 +37,14 @@ public class AppSession(LonniiApiClient api)
 
     /// <summary>When the copy being shown was made, in a remote session.</summary>
     public DateTime? RemoteSnapshotAt { get; private set; }
+
+    /// <summary>The person confirmed, for this sign-in, that they checked with the shop before selling in
+    /// mode secours (see ModeSecoursDialog).</summary>
+    public bool SecoursAcknowledged { get; set; }
+
+    /// <summary>The espace whose caisse was already checked for being left open since an earlier shift,
+    /// for this sign-in (see VentesView.OfferToRenewLeftOpenCaisseAsync): asked once, at the first visit.</summary>
+    public string? LeftOpenCaisseCheckedFor { get; set; }
     public bool HasGroup => Groupe is not null;
 
     /// <summary>Set by <see cref="SignInAsync"/>; held in memory only, never saved to disk.</summary>
@@ -63,11 +71,13 @@ public class AppSession(LonniiApiClient api)
     }
 
     /// <summary>Signs in and stores the bearer token for later calls.</summary>
-    public async Task SignInAsync(string identifier, string password, bool remote = false, CancellationToken ct = default)
+    /// <param name="atShop">From afar after this till found no shop server on the shop's network (see <see cref="LonniiApiClient.AtShop"/>).</param>
+    public async Task SignInAsync(string identifier, string password, bool remote = false, CancellationToken ct = default, bool atShop = false)
     {
         var response = await Api.LoginAsync(identifier, password, ct);
         IsRemote = remote;
         Api.Remote = remote;
+        Api.AtShop = remote && atShop;
         Api.SetAccessToken(response.AccessToken);
         AccessToken = response.AccessToken;
         AccessTokenExpiresAt = response.ExpiresAt;
@@ -97,6 +107,7 @@ public class AppSession(LonniiApiClient api)
             }
             Api.SetGroupSession(remote.SessionToken);
             RemoteSnapshotAt = remote.SnapshotAt;
+            Api.SetModeSecours(remote.ModeSecours);
             SetGroupe(remote.Groupe);
         }
         else
@@ -239,6 +250,10 @@ public class AppSession(LonniiApiClient api)
         User = null;
         IsRemote = false;
         Api.Remote = false;
+        Api.AtShop = false;
+        Api.SetModeSecours(false);
+        SecoursAcknowledged = false;
+        LeftOpenCaisseCheckedFor = null;
         RemoteSnapshotAt = null;
         SetGroupe(null);
         Privileges = null;

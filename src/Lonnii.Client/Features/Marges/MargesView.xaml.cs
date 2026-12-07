@@ -285,13 +285,21 @@ public partial class MargesView : UserControl
         if (_data is not { } data) return;
 
         ApplyEstimateNoticeVisibility();
+        var fixable = FixableEstimatedLines(data);
+        var lost = data.EstimatedLines - fixable;
         EstimateNoticeIconText.Text = $"{data.EstimatedLines} coût(s) estimé(s)";
         EstimateNoticeIcon.ToolTip = $"{data.EstimatedLines} ligne(s) de vente sans prix d'achat connu - cliquez pour le détail";
-        EstimateNoticeText.Text =
-            $"{data.EstimatedLines} ligne(s) de vente, soit {Amount(data.EstimatedRevenue)} de chiffre d'affaires, " +
-            "n'ont pas de prix d'achat connu (non renseigné, ou produit supprimé ou renommé depuis la vente) : " +
-            "leur coût est estimé à partir du prix de vente (marge de 30 % supposée). " +
-            "Renseignez le prix d'achat dans Gestion de Stock pour une marge exacte.";
+        const string lostReason =
+            "vendue(s) sous un produit supprimé depuis, ou renommé et réutilisé pour un autre article, " +
+            "avant que Lonnii ne garde le prix d'achat du moment de la vente";
+        EstimateNoticeText.Text = fixable == 0
+            ? $"{data.EstimatedLines} ligne(s) de vente, soit {Amount(data.EstimatedRevenue)} de chiffre d'affaires, ont été {lostReason}. " +
+              "Leur prix d'achat de l'époque est perdu : leur coût est estimé à partir du prix de vente (marge de 30 % supposée). " +
+              "Rien à corriger : le prix d'achat actuel du produit ne les concerne pas."
+            : $"{data.EstimatedLines} ligne(s) de vente, soit {Amount(data.EstimatedRevenue)} de chiffre d'affaires, ont un coût estimé " +
+              "à partir du prix de vente (marge de 30 % supposée). " +
+              $"{fixable} n'ont pas de prix d'achat renseigné : renseignez-le dans Gestion de Stock pour une marge exacte." +
+              (lost > 0 ? $" Les {lost} autre(s) ont été {lostReason} : elles resteront estimées." : string.Empty);
 
         RenderTiles(data);
         RenderAlerts(data);
@@ -497,16 +505,35 @@ public partial class MargesView : UserControl
 
     private void SetEstimateNoticeCollapsed(bool collapsed)
     {
-        UiState.For(_session).MargesEstimateNoticeCollapsed = collapsed;
-        UiState.Save();
+        if (_data is { } data && FixableEstimatedLines(data) == 0)
+        {
+            // Nothing the shop can correct: opened on request only, and never remembered as open.
+            _lostCostNoticeOpen = !collapsed;
+        }
+        else
+        {
+            UiState.For(_session).MargesEstimateNoticeCollapsed = collapsed;
+            UiState.Save();
+        }
         ApplyEstimateNoticeVisibility();
     }
 
-    /// <summary>Neither shows when every cost is known; otherwise exactly one of the two does.</summary>
+    /// <summary>Whether the explanation for estimates nobody can correct is open; see <see cref="SetEstimateNoticeCollapsed"/>.</summary>
+    private bool _lostCostNoticeOpen;
+
+    /// <summary>Estimated lines that entering a purchase price would make exact. A server that does
+    /// not tell (older OCI copy) is taken as "all of them", the notice's former behaviour.</summary>
+    private static int FixableEstimatedLines(MargesResponse data) => data.FixableEstimatedLines ?? data.EstimatedLines;
+
+    /// <summary>Neither shows when every cost is known; otherwise exactly one of the two does. When
+    /// no estimate can be corrected (products deleted or renamed and reused since), only the small
+    /// button shows: the banner would ask for something the shop cannot do.</summary>
     private void ApplyEstimateNoticeVisibility()
     {
         var applies = _data is { EstimatedLines: > 0 };
-        var collapsed = UiState.For(_session).MargesEstimateNoticeCollapsed;
+        var collapsed = _data is { } data && FixableEstimatedLines(data) == 0
+            ? !_lostCostNoticeOpen
+            : UiState.For(_session).MargesEstimateNoticeCollapsed;
 
         EstimateNotice.Visibility = applies && !collapsed ? Visibility.Visible : Visibility.Collapsed;
         EstimateNoticeIcon.Visibility = applies && collapsed ? Visibility.Visible : Visibility.Collapsed;

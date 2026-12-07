@@ -32,7 +32,33 @@ public partial class LoginWindow : Window
 
             // Quietly find out whether this host still needs its first account.
             await CheckSetupStateAsync();
+
+            await ShowSupportContactAsync();
         };
+    }
+
+    /// <summary>"Assistance Lonnii : +226 … · WhatsApp … · Lun–Sam 8 h – 19 h" under "Besoin d'aide ?".
+    /// The host keeps it from our server; an older host, or none set, shows nothing.</summary>
+    private async Task ShowSupportContactAsync()
+    {
+        if (_remote || string.IsNullOrWhiteSpace(_host)) return;
+        try
+        {
+            var contact = await _session.Api.GetSupportContactAsync();
+            if (contact is null || contact.IsEmpty) return;
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(contact.Phone)) parts.Add(contact.Phone);
+            if (!string.IsNullOrWhiteSpace(contact.WhatsApp) && contact.WhatsApp != contact.Phone) parts.Add($"WhatsApp {contact.WhatsApp}");
+            if (!string.IsNullOrWhiteSpace(contact.Email)) parts.Add(contact.Email);
+            var line = $"Assistance Lonnii : {string.Join(" · ", parts)}";
+            if (!string.IsNullOrWhiteSpace(contact.Hours)) line += Environment.NewLine + contact.Hours;
+            SupportContactText.Text = line;
+            SupportContactText.Visibility = Visibility.Visible;
+        }
+        catch
+        {
+            // Not there: the link alone.
+        }
     }
 
     /// <summary>
@@ -44,8 +70,17 @@ public partial class LoginWindow : Window
     /// </summary>
     private const int SearchSeconds = 30;
 
+    /// <summary>
+    /// This till belongs to a shop (it is pinned to that shop's server) and the last search of the shop's
+    /// network found nothing: signed in from afar now, it tells our server it is at the shop, so mode
+    /// secours starts after the shorter at-shop delay (see <see cref="LonniiApiClient.AtShop"/>). A computer
+    /// never set up at a shop has no pinned server, so it waits the usual delay.
+    /// </summary>
+    private bool _shopServerMissing;
+
     private async Task FindHostAsync()
     {
+        _shopServerMissing = false;
         NotFoundButtons.Visibility = Visibility.Collapsed;
         _serverFound = false;
         _blocked = false;
@@ -93,6 +128,15 @@ public partial class LoginWindow : Window
 
         SetDiscovery("Serveur introuvable.", "Danger", "Danger", blink: false);
         NotFoundButtons.Visibility = Visibility.Visible;
+        _shopServerMissing = !string.IsNullOrEmpty(App.Settings.PinnedHostId);
+    }
+
+    /// <summary>Server not found: the same switch as the "i" button, with a word on mode secours.</summary>
+    private void ContinueOnline_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_remote) ToggleRemote_Click(sender, e);
+        HostHint.Text = "Connexion par le serveur en ligne Lonnii. Si le serveur de la boutique ne donne plus de nouvelles " +
+                        "depuis 5 minutes, les ventes passeront en mode secours ; sinon, vous verrez la dernière sauvegarde.";
     }
 
     /// <summary>Searches again, for when the server was off or the network was down.</summary>
@@ -379,7 +423,7 @@ public partial class LoginWindow : Window
         try
         {
             _session.Api.Connect(host);
-            await _session.SignInAsync(identifier, password, _remote);
+            await _session.SignInAsync(identifier, password, _remote, atShop: _remote && _shopServerMissing);
 
             // The online server never becomes this till's host.
             if (!_remote) App.Settings.HostAddress = host;

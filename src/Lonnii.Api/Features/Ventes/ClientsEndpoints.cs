@@ -35,6 +35,9 @@ public static class ClientsEndpoints
             .RequireGroupScope().RequireAnyPrivilege(Priv.Gestion.CreateVente, Priv.Gestion.ManageClients);
         clients.MapPut("/{id}", UpdateAsync)
             .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageClients);
+        // Ticks a client for the automatic WhatsApp reminders (the shop switches them on in Configuration).
+        clients.MapPut("/{id}/rappel", RappelAsync)
+            .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManageClients);
     }
 
     private sealed class Totals
@@ -49,11 +52,15 @@ public static class ClientsEndpoints
         public DateTime? Dernier;
         public decimal Emballages;
         public decimal Consigne;
+        public DateTime? PlusAncienImpaye;
     }
 
-    private static async Task<IResult> ListAsync(GroupScope scope, LonniiDbContext db, CancellationToken ct)
+    private static async Task<IResult> ListAsync(GroupScope scope, LonniiDbContext db, CancellationToken ct) =>
+        Results.Ok(await BuildListAsync(db, scope.GroupId, ct));
+
+    /// <summary>Every client of the espace with their totals (the Clients list; also what the daily reminders read).</summary>
+    internal static async Task<List<ClientDto>> BuildListAsync(LonniiDbContext db, string groupId, CancellationToken ct)
     {
-        var groupId = scope.GroupId;
         await Bilan.ComptesAuxiliaires.EnsureClientsAsync(db, groupId, ct);
 
         var saved = await db.Clients.AsNoTracking()
@@ -158,7 +165,11 @@ public static class ClientsEndpoints
             totals.Consigne += (v.ConsigneAmount ?? 0) - (v.ConsigneRendue ?? 0);
             totals.Total += v.MontantTotal;
             totals.Reste += reste;
-            if (reste > 0) totals.Impayees++;
+            if (reste > 0)
+            {
+                totals.Impayees++;
+                if (totals.PlusAncienImpaye is null || v.DateVente < totals.PlusAncienImpaye) totals.PlusAncienImpaye = v.DateVente;
+            }
             if (totals.Dernier is null || v.DateVente > totals.Dernier)
             {
                 totals.Dernier = v.DateVente;
@@ -183,7 +194,20 @@ public static class ClientsEndpoints
             .ThenBy(c => c.Nom, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
-        return Results.Ok(list);
+        return list;
+    }
+
+    private static async Task<IResult> RappelAsync(
+        string id, ClientRappelRequest request, GroupScope scope, LonniiDbContext db, CancellationToken ct)
+    {
+        var client = await db.Clients.FirstOrDefaultAsync(c => c.Id == id && c.GroupId == scope.GroupId, ct);
+        if (client is null) return Results.NotFound(new ApiError("Client introuvable"));
+        if (request.RappelAuto && Lonnii.Shared.Contracts.PhoneNumbers.International(client.Telephone) is null)
+            return Results.BadRequest(new ApiError("Ajoutez d'abord un numéro de téléphone valable sur la fiche du client."));
+        client.RappelAuto = request.RappelAuto;
+        client.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> EmballageRetourAsync(
@@ -307,7 +331,8 @@ public static class ClientsEndpoints
 
     private static ClientDto ToDto(Client c, Totals t) => new(
         c.Id, c.Nom, c.Telephone, c.Email, c.Adresse, c.Ville, c.Notes, c.IsActive,
-        t.Achats, t.Total, t.Reste, t.Impayees, t.Dernier, t.Emballages, Math.Max(t.Consigne, 0), c.CompteNumero);
+        t.Achats, t.Total, t.Reste, t.Impayees, t.Dernier, t.Emballages, Math.Max(t.Consigne, 0), c.CompteNumero,
+        c.RappelAuto, t.PlusAncienImpaye);
 
     /// <summary>"  Jean   DUPONT " and "jean dupont" are the same customer typed twice.</summary>
     public static string NameKey(string name) =>

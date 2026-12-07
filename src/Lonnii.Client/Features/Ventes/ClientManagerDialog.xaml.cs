@@ -36,8 +36,12 @@ public partial class ClientManagerDialog : Window
     /// sales list filtered on this name.</summary>
     public string? ShowSalesFor { get; private set; }
 
-    private sealed record Row(ClientDto Client, int Rank)
+    private sealed record Row(ClientDto Client, int Rank, bool CanManage)
     {
+        public bool CanTickRappel => CanManage && Client.IsRegistered;
+        public string RappelTip => !Client.IsRegistered ? "Enregistrez d'abord ce client"
+            : PhoneNumbers.International(Client.Telephone) is null ? "Ajoutez un numéro de téléphone pour le cocher"
+            : "Rappel WhatsApp automatique tant qu'il doit de l'argent";
         public string TotalDisplay => Money.Format(Client.TotalAchats);
         public string ResteDisplay => Client.ResteDu > 0
             ? $"{Money.Format(Client.ResteDu)} ({Client.FacturesImpayees})"
@@ -83,7 +87,43 @@ public partial class ClientManagerDialog : Window
         }
         _suppressPageSizeSave = false;
 
-        Loaded += async (_, _) => await LoadAsync();
+        Loaded += async (_, _) =>
+        {
+            await LoadAsync();
+            await ShowRappelColumnAsync();
+        };
+    }
+
+    /// <summary>The "Rappel auto" column, once Lonnii offers the WhatsApp reminders to this shop.</summary>
+    private async Task ShowRappelColumnAsync()
+    {
+        if (_session.IsRemote) return;
+        try
+        {
+            var overview = await _session.Api.GetRemindersAsync();
+            if (overview.Status is { } s && (s.Available || s.Activated))
+            {
+                RappelColumn.Visibility = Visibility.Visible;
+                if (!s.Activated) RappelColumn.Header = "Rappel auto (inactif)";
+            }
+        }
+        catch (ApiException) { }
+    }
+
+    private async void Rappel_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { DataContext: Row row } box || row.Client.Id is not { } id) return;
+        var on = box.IsChecked == true;
+        try
+        {
+            await _session.Api.SetClientRappelAsync(id, on);
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            box.IsChecked = !on;
+            ErrorText.Text = ex.Message;
+        }
     }
 
     private async Task LoadAsync()
@@ -91,7 +131,7 @@ public partial class ClientManagerDialog : Window
         try
         {
             var clients = await _session.Api.GetClientsAsync();
-            _rows = clients.Select((c, i) => new Row(c, i + 1)).ToList();
+            _rows = clients.Select((c, i) => new Row(c, i + 1, _canManage)).ToList();
             ApplyFilter();
 
             var owed = clients.Sum(c => c.ResteDu);
@@ -217,6 +257,15 @@ public partial class ClientManagerDialog : Window
         ToggleActiveButton.Content = client?.IsActive == false ? "Activer" : "Désactiver";
         ShowSalesButton.IsEnabled = client is { NombreAchats: > 0, IsDivers: false };
         EmballagesButton.IsEnabled = client is { IsDivers: false };
+        ReminderButton.IsEnabled = client is { ResteDu: > 0, IsDivers: false };
+    }
+
+    /// <summary>A payment reminder sent from the shop's own WhatsApp or phone (see ClientReminderDialog).</summary>
+    private void Reminder_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selected is not { ResteDu: > 0 } client) return;
+        var shop = _session.CachedReceiptSettings?.CompanyName is { Length: > 0 } company ? company : _session.Groupe?.Nom ?? "notre boutique";
+        new ClientReminderDialog(this, client, shop).ShowDialog();
     }
 
     /// <summary>Records empties brought back without a sale; lowers "Emballages dus".</summary>

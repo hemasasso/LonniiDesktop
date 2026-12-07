@@ -684,6 +684,10 @@ namespace Lonnii.Data.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("notes");
 
+                    b.Property<bool>("RappelAuto")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("rappel_auto");
+
                     b.Property<string>("Telephone")
                         .HasColumnType("TEXT")
                         .HasColumnName("phone");

@@ -20,7 +20,7 @@ namespace Lonnii.Api.Features.Licensing;
 /// </para>
 /// </summary>
 public sealed class PresencePushService(
-    IServiceScopeFactory scopes, ShopPresence presence, AssistanceSessions assistance,
+    IServiceScopeFactory scopes, ShopPresence presence, AssistanceSessions assistance, HostPower power,
     ILogger<PresencePushService> logger) : BackgroundService
 {
     /// <summary>Released when remote assistance opens or closes, so the dashboard learns it within
@@ -94,6 +94,7 @@ public sealed class PresencePushService(
             .Where(g => db.Devices.Any(d => d.GroupId == g.Id && d.DeviceId == deviceId && d.RevokedAt == null))
             .ToListAsync(ct);
 
+        var powerStatus = power.Status();
         foreach (var groupe in groupes)
         {
             var people = active.GetValueOrDefault(groupe.Id) ?? [];
@@ -118,7 +119,9 @@ public sealed class PresencePushService(
                 sessions.Count == 0 ? null : sessions.Take(20).Select(s => new AssistanceSessionDto(
                     s.SessionId, s.RustDeskId, s.UserId, s.UserEmail, s.UserName, s.DeviceName, s.Platform,
                     Seconds(now - s.OpenedAt), Seconds(now - s.LastSeen),
-                    s.EndedAt(now) is { } ended ? Seconds(now - ended) : null)).ToList());
+                    s.EndedAt(now) is { } ended ? Seconds(now - ended) : null)).ToList(),
+                // Whether this computer holds itself awake: the dashboard flags a Modern Standby laptop.
+                powerStatus.Supported ? powerStatus : null);
 
             try
             {

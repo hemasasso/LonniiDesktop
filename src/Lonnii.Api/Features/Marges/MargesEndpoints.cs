@@ -36,9 +36,15 @@ public static class MargesEndpoints
 
     /// <summary>One sold line of a non-cancelled sale, costed. Also what the Bilan's compte
     /// de résultat takes its cost of sales from, so both screens always agree.</summary>
+    /// <param name="ProductId">Null when the product was deleted, or renamed and reused, since the sale.</param>
     internal sealed record Line(
         string VenteId, DateTime DateVente, string? ProductId, string NomProduit,
-        int Quantite, decimal PrixTotal, decimal Cost, string CostSource, string? CategoryId);
+        int Quantite, decimal PrixTotal, decimal Cost, string CostSource, string? CategoryId)
+    {
+        /// <summary>An estimate the shop can make exact by entering the product's purchase price:
+        /// the product still exists under the name it was sold as.</summary>
+        public bool FixableEstimate => CostSource == MargeCostSources.Estime && ProductId is not null;
+    }
 
     /// <summary>Every product of the group, soft-deleted ones included: a sale made before the
     /// deletion still cost what that product cost.</summary>
@@ -250,7 +256,8 @@ public static class MargesEndpoints
             previousRevenue, previousGrossProfit,
             estimated.Count, estimated.Sum(l => l.PrixTotal),
             productRows, categoryRows, monthly,
-            categories.Select(c => new MargeCategoryOptionDto(c.Id, c.Name)).ToList()));
+            categories.Select(c => new MargeCategoryOptionDto(c.Id, c.Name)).ToList(),
+            estimated.Count(l => l.FixableEstimate)));
     }
 
     /// <summary>

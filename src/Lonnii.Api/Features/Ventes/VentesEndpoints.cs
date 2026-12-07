@@ -511,8 +511,9 @@ public static class VentesEndpoints
             c => c.GroupId == groupId && c.UserId == userId && c.Status == CaisseStatus.Open, ct);
         if (own is not null) return own;
 
+        // Never the "Mode secours" session: it only holds what was sold while the shop's server was down.
         return await db.Caisses.FirstOrDefaultAsync(
-            c => c.GroupId == groupId && c.Status == CaisseStatus.Open, ct);
+            c => c.GroupId == groupId && c.Status == CaisseStatus.Open && c.UserId != ModeSecours.AccountId, ct);
     }
 
     /// <summary>
@@ -680,10 +681,20 @@ public static class VentesEndpoints
     ];
 
     private static async Task<IResult> CreateVenteAsync(
-        CreateVenteRequest request, GroupScope scope, LonniiDbContext db, CancellationToken ct)
+        CreateVenteRequest request, GroupScope scope, LonniiDbContext db, HttpContext http, CancellationToken ct)
     {
         // One stock-moving write at a time for this shop (see ShopWriteLock).
         using var turn = await ShopWriteLock.AcquireAsync(scope.GroupId, ct);
+
+        // Rung up on our server, on the shop's copy, while the shop's server is down (mode secours): set
+        // only by RemoteRoutingMiddleware, never on a shop's own server.
+        var secours = http.Items.ContainsKey(Lonnii.Api.Features.Remote.SecoursMode.ItemKey)
+            ? http.RequestServices.GetRequiredService<Lonnii.Api.Features.Remote.SecoursMode>()
+            : null;
+        // Empties handed back change the client's balance of emballages, which the shop's server keeps:
+        // they wait for it.
+        if (secours is not null && request.Retours is { Count: > 0 })
+            return Results.BadRequest(new ApiError("Retour d'emballages impossible en mode secours : faites-le quand le serveur de la boutique sera revenu."));
 
         // An empty cart is allowed only for a standalone avoir: a zero-amount sale whose whole
         // payment is kept as a credit (MonnaieEnAvoir), with no purchase behind it.
@@ -756,7 +767,9 @@ public static class VentesEndpoints
         var vente = new Vente
         {
             GroupId = scope.GroupId,
-            NumeroVente = await NextNumeroVenteAsync(db, scope.GroupId, ct),
+            NumeroVente = secours is not null
+                ? await secours.NextNumeroAsync(db, scope.GroupId, ct)
+                : await NextNumeroVenteAsync(db, scope.GroupId, ct),
             ClientNom = Blank(request.ClientNom),
             ClientTelephone = Blank(request.ClientTelephone),
             ClientEmail = Blank(request.ClientEmail),
@@ -775,6 +788,9 @@ public static class VentesEndpoints
         };
 
         decimal total = 0;
+        // What each line takes from stock, in base units and quarters - what the shop's server moves when
+        // it takes a mode secours sale in.
+        var stockTaken = new Dictionary<VenteItem, (int Units, int Quarts)>();
         decimal effortGuerre = 0;
         decimal consigne = 0;
         var emballagesPris = 0m;
@@ -899,6 +915,8 @@ public static class VentesEndpoints
                 if (lineConsigne > 0) item.Consigne = lineConsigne;
             }
 
+            stockTaken[item] = (line.Quantity * factor, line.Quarts);
+
             if (product.VenteLibre || product.StockIllimite) continue;
 
             // Counted in quarters: selling 1/2 of 10 caisses opens one, leaving "9 + 1/2".
@@ -906,15 +924,17 @@ public static class VentesEndpoints
             var stockQuantity = line.Quantity * factor;
             var available = product.Quantity * 4 + product.FractionOuverte;
             var remaining = available - (stockQuantity * 4 + line.Quarts);
-            if (remaining < 0)
+            // In mode secours the copy's stock may be minutes old, and the sale is not refused: the till
+            // warned, and the shop's server shows what went below zero when it takes the sale in.
+            if (remaining < 0 && secours is null)
                 return Results.BadRequest(new ApiError(
                     $"Stock insuffisant pour « {product.Name} » : {SaleCharges.QuantityLabel(product.Quantity, product.FractionOuverte)} en stock, " +
                     $"{SaleCharges.QuantityLabel(stockQuantity, line.Quarts)} demandés"));
 
             var previous = product.Quantity;
-            var newQuantity = remaining / 4;
+            var newQuantity = (int)Math.Floor(remaining / 4.0); // = remaining / 4 unless below zero
             product.Quantity = newQuantity;
-            product.FractionOuverte = remaining % 4;
+            product.FractionOuverte = remaining - newQuantity * 4;
             var wholeTaken = previous - newQuantity;
             product.UpdatedBy = scope.UserId;
             product.UpdatedAt = DateTime.UtcNow;
@@ -1109,6 +1129,14 @@ public static class VentesEndpoints
 
         await db.SaveChangesAsync(ct);
 
+        // Mode secours: the sale goes to the shop's server as it is, for when it is back.
+        if (secours is not null)
+        {
+            http.RequestServices.GetRequiredService<Lonnii.Api.Features.Remote.RemoteCommandStore>().Enqueue(scope.GroupId,
+                SecoursSaleImport.ToCommand(vente, stockTaken, await DisplayNameAsync(db, scope.UserId, ct)));
+            secours.NoteSale(scope.GroupId, vente.MontantTotal, DateTime.UtcNow);
+        }
+
         return Results.Created($"/api/ventes/{vente.Id}", await ToDtoAsync(db, vente, ct));
     }
 
@@ -1135,8 +1163,11 @@ public static class VentesEndpoints
         // hand out a number that still exists. Fixed-width digits, so text order is number order.
         // Called inside ShopWriteLock, so two tills never read the same highest number.
         var prefix = $"VNT-{DateTime.UtcNow:yyyyMM}-";
+        // Mode secours numbers (VNT-yyyyMM-S0000001) are another series: "S" sorts after every digit,
+        // so one of them would be read as the highest number and the counter would restart at 1.
+        var secours = prefix + ModeSecours.Letter;
         var last = await db.Ventes
-            .Where(v => v.GroupId == groupId && v.NumeroVente.StartsWith(prefix))
+            .Where(v => v.GroupId == groupId && v.NumeroVente.StartsWith(prefix) && !v.NumeroVente.StartsWith(secours))
             .OrderByDescending(v => v.NumeroVente)
             .Select(v => v.NumeroVente)
             .FirstOrDefaultAsync(ct);

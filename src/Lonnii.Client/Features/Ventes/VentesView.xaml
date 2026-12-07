@@ -1056,6 +1056,15 @@
                             </Button>
                         </StackPanel>
 
+                        <!-- LigdiCash: which operator the customer pays with. Only for Mobile Money / Mixte and only
+                             when this computer has an active LigdiCash account; otherwise Mobile Money is
+                             recorded as it always was. "Autre" = recorded without LigdiCash. -->
+                        <DockPanel x:Name="MobileOperatorPanel" Visibility="Collapsed" Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Left" Text="Opérateur" Width="90" VerticalAlignment="Center"
+                                       Style="{StaticResource FieldLabel}" />
+                            <ComboBox x:Name="MobileOperatorCombo" DisplayMemberPath="Name" Padding="8,5" />
+                        </DockPanel>
+
                         <!-- Paiement mixte: the cashier types the cash the customer handed over and
                              Mobile Money covers exactly what is left - never change, never avoir. -->
                         <Border x:Name="MixtePanel" Visibility="Collapsed" Margin="0,0,0,6" Padding="10,6"

@@ -368,6 +368,16 @@ public class LonniiApiClient
     public Task<LicenceStatusDto> SyncLicenceAsync(string groupId, CancellationToken ct = default) =>
         PostAsync<LicenceStatusDto>("api/licence/sync", new LicenceSyncRequest(groupId), ct);
 
+    // The yearly subscription, paid from the app (works while the app is locked, like the licence sync).
+    public Task<SubscriptionStatusDto> GetSubscriptionAsync(string groupId, CancellationToken ct = default) =>
+        GetAsync<SubscriptionStatusDto>($"api/licence/subscription/{Uri.EscapeDataString(groupId)}", ct);
+
+    public Task<SubscriptionPayResult> PaySubscriptionAsync(string groupId, SubscriptionPayRequest request, CancellationToken ct = default) =>
+        PostAsync<SubscriptionPayResult>($"api/licence/subscription/{Uri.EscapeDataString(groupId)}/pay", request, ct);
+
+    public Task<SubscriptionPayResult> ConfirmSubscriptionAsync(string groupId, string token, CancellationToken ct = default) =>
+        PostAsync<SubscriptionPayResult>($"api/licence/subscription/{Uri.EscapeDataString(groupId)}/confirm", new SubscriptionConfirmRequest(token), ct);
+
     /// <summary>
     /// Raised when the host refuses a call because the workspace is past its offline
     /// deadline (HTTP 423). The shell answers with the lock screen; the call itself still
@@ -387,8 +397,10 @@ public class LonniiApiClient
 
     /// <summary>What kind of device this is, its name and version, on every request: our server keeps
     /// them with each sign-in from afar so the dashboard can say who connected from what.</summary>
-    private static void AddDeviceDescription(HttpRequestMessage request)
+    private void AddDeviceDescription(HttpRequestMessage request)
     {
+        // From afar, after this till failed to find its shop's server: mode secours may start sooner.
+        if (Remote && AtShop) request.Headers.TryAddWithoutValidation(Lonnii.Shared.Contracts.ModeSecours.AtShopHeader, "1");
         request.Headers.TryAddWithoutValidation("x-device-platform", "windows");
         // A header is ASCII: an accented machine name would make the request fail before it is sent.
         var name = new string(DeviceIdentity.FriendlyName.Where(c => c >= ' ' && c < 127).ToArray());
@@ -455,6 +467,31 @@ public class LonniiApiClient
     /// </summary>
     public bool Remote { get; set; }
 
+    /// <summary>
+    /// Signed in from afar on a till of the shop whose sign-in screen had just searched the shop's own
+    /// network for its server and found nothing: the computer itself is down, not only the internet, so
+    /// our server starts mode secours after its shorter at-shop delay (5 min instead of 15). Set by
+    /// <see cref="AppSession"/>.
+    /// </summary>
+    public bool AtShop { get; set; }
+
+    /// <summary>
+    /// Mode secours: signed in from afar while the shop's server is down, so sales are rung up on the
+    /// Lonnii server and taken in by the shop's server when it is back. Followed from every remote answer
+    /// (<see cref="Lonnii.Shared.Contracts.ModeSecours.Header"/>); set by <see cref="AppSession"/> on entry.
+    /// </summary>
+    public bool ModeSecours { get; private set; }
+
+    /// <summary>Raised (from any thread) when <see cref="ModeSecours"/> changes.</summary>
+    public event Action<bool>? ModeSecoursChanged;
+
+    public void SetModeSecours(bool on)
+    {
+        if (ModeSecours == on) return;
+        ModeSecours = on;
+        ModeSecoursChanged?.Invoke(on);
+    }
+
     private Task QueueRemoteAsync(RemoteCommandRequest request, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, "api/remote/commands", request, ct);
 
@@ -488,6 +525,25 @@ public class LonniiApiClient
         SetGroupSession(null);
 
         return response;
+    }
+
+    // --- Lonnii notices (dashboard > Paramètres) ---
+
+    /// <summary>Announcements and maintenance notices for this shop's computers, and Lonnii's support contact.
+    /// Throws on a host too old to have them (404).</summary>
+    public async Task<AppNoticesResponse?> GetNoticesAsync(CancellationToken ct = default)
+    {
+        using var response = await SendCoreAsync(HttpMethod.Get, "api/notices?platform=desktop", null, ct);
+        if (response.StatusCode == HttpStatusCode.NoContent) return null;
+        return await response.Content.ReadFromJsonAsync<AppNoticesResponse>(JsonOptions, ct);
+    }
+
+    /// <summary>Lonnii's support contact for "Besoin d'aide ?", without signing in. Null when none is set.</summary>
+    public async Task<SupportContactDto?> GetSupportContactAsync(CancellationToken ct = default)
+    {
+        using var response = await SendCoreAsync(HttpMethod.Get, "api/notices/support", null, ct);
+        if (response.StatusCode == HttpStatusCode.NoContent) return null;
+        return await response.Content.ReadFromJsonAsync<SupportContactDto>(JsonOptions, ct);
     }
 
     // --- Privileges and menu ---
@@ -663,6 +719,24 @@ public class LonniiApiClient
 
     public Task<ClientDto> UpdateClientAsync(string id, SaveClientRequest request, CancellationToken ct = default) =>
         SendAsync<ClientDto>(HttpMethod.Put, $"api/ventes/clients/{id}", request, ct);
+
+    /// <summary>Ticks or unticks a client for the automatic WhatsApp reminders.</summary>
+    public Task SetClientRappelAsync(string id, bool rappelAuto, CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Put, $"api/ventes/clients/{id}/rappel", new ClientRappelRequest(rappelAuto), ct);
+
+    // --- WhatsApp reminders (our server sends and bills them; the shop's computer picks who is due) ---
+
+    public Task<ShopReminderOverview> GetRemindersAsync(CancellationToken ct = default) =>
+        GetAsync<ShopReminderOverview>("api/reminders", ct);
+
+    public Task<ShopReminderOverview> SetReminderActivationAsync(bool activated, ReminderRules rules, CancellationToken ct = default) =>
+        SendAsync<ShopReminderOverview>(HttpMethod.Put, "api/reminders/activation", new ShopReminderActivationRequest(activated, rules, null), ct);
+
+    public Task<ReminderRunResult> RunRemindersAsync(CancellationToken ct = default) =>
+        PostAsync<ReminderRunResult>("api/reminders/run", null, ct);
+
+    public Task<ReminderLogDto> GetReminderLogAsync(string? month = null, CancellationToken ct = default) =>
+        GetAsync<ReminderLogDto>("api/reminders/log" + (month is null ? "" : "?month=" + Uri.EscapeDataString(month)), ct);
 
     public Task<List<ConsigneSoldeDto>> GetConsignesAsync(string? nom, string? telephone, string? email, CancellationToken ct = default)
     {
@@ -1058,6 +1132,10 @@ public class LonniiApiClient
     /// <summary>Every server the espace depends on and where each stands.</summary>
     public Task<ConnexionResponse> GetConnexionAsync(CancellationToken ct = default) =>
         GetAsync<ConnexionResponse>("api/parametres/connexion", ct);
+
+    /// <summary>"Garder l'écran allumé" on the shop's server computer (for Modern Standby laptops).</summary>
+    public Task<HostPowerDto> SetKeepScreenOnAsync(bool keepScreenOn, CancellationToken ct = default) =>
+        SendAsync<HostPowerDto>(HttpMethod.Put, "api/parametres/connexion/ecran", new KeepScreenOnRequest(keepScreenOn), ct);
 
     // --- Paramètres: reçu et facture ---
 
@@ -1576,6 +1654,11 @@ public class LonniiApiClient
             sentToken = _accessToken;
             response = await SendOnceAsync(method, url, body, ct);
         }
+
+        if (Remote && response.Headers.TryGetValues(Lonnii.Shared.Contracts.ModeSecours.Header, out var secours))
+            SetModeSecours(secours.FirstOrDefault() == "1");
+        else if (!Remote && ModeSecours)
+            SetModeSecours(false);
 
         // From afar, a change is kept on the Lonnii server for the shop (202). The screen's caller
         // expects the change's result, which does not exist yet: say where the change is instead.

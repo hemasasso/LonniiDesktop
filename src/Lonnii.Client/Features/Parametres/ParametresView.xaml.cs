@@ -73,7 +73,7 @@ public partial class ParametresView : UserControl
     }
 
     private void OpenPaymentProviders_Click(object sender, RoutedEventArgs e) =>
-        new PaymentProvidersDialog { Owner = Window.GetWindow(this) }.ShowDialog();
+        new PaymentProvidersDialog(_session.Groupe?.Id) { Owner = Window.GetWindow(this) }.ShowDialog();
 
     /// <summary>Opens the members/roles/privileges screen. Refreshes afterwards so a member
     /// added or removed there is reflected in this screen's own "Membres" count above, and so

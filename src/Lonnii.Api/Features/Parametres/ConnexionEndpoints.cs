@@ -1,3 +1,4 @@
+using Lonnii.Api.Features.Infrastructure;
 using Lonnii.Data;
 using Lonnii.Shared.Contracts;
 using Lonnii.Shared.Security;
@@ -24,9 +25,17 @@ public static class ConnexionEndpoints
         app.MapGet("/api/parametres/connexion", GetAsync)
             .WithTags("Paramètres")
             .RequireGroupScope().RequirePrivilege(Priv.Gestion.ViewConnexion);
+
+        // "Garder l'écran allumé" on the shop's server: a setting of that computer, like the others of "Ce poste".
+        app.MapPut("/api/parametres/connexion/ecran", (KeepScreenOnRequest request, HostPower power) =>
+                power.Status().Supported
+                    ? Results.Ok(power.SetKeepScreenOn(request.KeepScreenOn))
+                    : Results.BadRequest(new ApiError("Réglage réservé à l'ordinateur serveur d'une boutique.")))
+            .WithTags("Paramètres")
+            .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManagePoste);
     }
 
-    private static async Task<IResult> GetAsync(GroupScope scope, LonniiDbContext db, CancellationToken ct)
+    private static async Task<IResult> GetAsync(GroupScope scope, LonniiDbContext db, HostPower power, CancellationToken ct)
     {
         var groupe = await db.Groupes.AsNoTracking().FirstOrDefaultAsync(g => g.Id == scope.GroupId, ct);
         if (groupe is null) return Results.NotFound();
@@ -67,6 +76,10 @@ public static class ConnexionEndpoints
             }
         }
 
-        return Results.Ok(new ConnexionResponse(online ? DeploymentModes.Online : DeploymentModes.Local, activated, serveurs));
+        var status = power.Status();
+        return Results.Ok(new ConnexionResponse(online ? DeploymentModes.Online : DeploymentModes.Local, activated, serveurs)
+        {
+            Power = status.Supported ? status : null,
+        });
     }
 }

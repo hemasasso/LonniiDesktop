@@ -241,6 +241,7 @@ public static class RegistrationEndpoints
     private static async Task<IResult> VerifyAsync(
         RegistrationVerifyRequest request,
         LonniiDbContext db,
+        HttpContext http,
         ILogger<RegistrationRequest> log,
         CancellationToken ct)
     {
@@ -324,6 +325,8 @@ public static class RegistrationEndpoints
         await transaction.CommitAsync(ct);
 
         log.LogInformation("Nouvelle boutique en attente d'approbation : {Shop} ({GroupId})", groupe.Nom, groupe.Id);
+        http.RequestServices.GetService<Lonnii.Api.Features.Platform.PlatformNotifier>()?
+            .NewRegistration(groupe.Nom, admin.Email, groupe.PhoneOnly);
 
         return Results.Ok(new RegistrationVerifyResponse(groupe.Id, groupe.ApprovalStatus));
     }
@@ -424,6 +427,8 @@ public static class RegistrationEndpoints
         await transaction.CommitAsync(ct);
 
         log.LogInformation("Nouvel espace en attente d'approbation : {Shop} ({GroupId}) par {Email}", shop, groupe.Id, email);
+        http.RequestServices.GetService<Lonnii.Api.Features.Platform.PlatformNotifier>()?
+            .NewRegistration(shop, email, phoneOnly: false);
 
         return Results.Ok(new RegistrationVerifyResponse(groupe.Id, groupe.ApprovalStatus));
     }

@@ -48,6 +48,9 @@ public sealed class ShopPresence
 
     private readonly ConcurrentDictionary<string, PresenceEntry> _entries = new();
     private readonly ConcurrentDictionary<string, DateTime> _hostReports = new();
+
+    /// <summary>How each shop's server last said it keeps itself awake (null fields from older versions).</summary>
+    private readonly ConcurrentDictionary<string, Lonnii.Shared.Contracts.HostPowerDto> _hostPower = new();
     private int _touches;
 
     /// <summary>True on our server (PostgreSQL): its own callers are remote or phone-only, never at a shop.</summary>
@@ -100,9 +103,12 @@ public sealed class ShopPresence
     /// entry's clock forward, so a report arriving late never makes someone look older than they are.
     /// Also notes that the host itself is reachable right now, people or not.
     /// </summary>
-    public void AddReported(string groupId, IEnumerable<PresenceEntry> reported, DateTime now)
+    public void AddReported(string groupId, IEnumerable<PresenceEntry> reported, DateTime now,
+        Lonnii.Shared.Contracts.HostPowerDto? power = null)
     {
         _hostReports[groupId] = now;
+        if (power is not null) _hostPower[groupId] = power;
+        else _hostPower.TryRemove(groupId, out _);
         foreach (var r in reported)
         {
             var key = KeyOf(groupId, ShopConnectionKinds.Shop, r.UserId, r.UserEmail, r.DeviceId);
@@ -116,6 +122,10 @@ public sealed class ShopPresence
     /// <summary>When the espace's host last reported to us, or null if not since our server started.</summary>
     public DateTime? HostReportedAt(string groupId) =>
         _hostReports.TryGetValue(groupId, out var at) ? at : null;
+
+    /// <summary>What the espace's host last said about sleep, or null (older version, or never reported).</summary>
+    public Lonnii.Shared.Contracts.HostPowerDto? HostPowerOf(string groupId) =>
+        _hostPower.TryGetValue(groupId, out var power) ? power : null;
 
     /// <summary>Everyone seen since <paramref name="since"/>, every espace.</summary>
     public IReadOnlyList<PresenceEntry> Snapshot(DateTime since) =>
@@ -131,7 +141,11 @@ public sealed class ShopPresence
         foreach (var (key, entry) in _entries)
             if (entry.LastSeen < cutoff) _entries.TryRemove(key, out _);
         foreach (var (key, at) in _hostReports)
-            if (at < cutoff) _hostReports.TryRemove(key, out _);
+            if (at < cutoff)
+            {
+                _hostReports.TryRemove(key, out _);
+                _hostPower.TryRemove(key, out _);
+            }
 
         // Still too many (a burst of junk ids): drop the oldest.
         var excess = _entries.Count - MaxEntries;

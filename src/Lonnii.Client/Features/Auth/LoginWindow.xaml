@@ -84,8 +84,13 @@
                             HorizontalAlignment="Left" Margin="0,8,0,0">
                     <Button Content="Réessayer" Margin="0,0,8,0"
                             Style="{StaticResource PrimaryButton}" Click="Retry_Click" />
-                    <Button Content="Réparer la connexion…"
+                    <Button Content="Réparer la connexion…" Margin="0,0,8,0"
                             Style="{StaticResource SecondaryButton}" Click="Repair_Click" />
+                    <!-- Mode secours: an online shop whose server is down keeps selling through the
+                         Lonnii server ("i" mode) - only once that server has been silent long enough. -->
+                    <Button Content="Continuer par Internet (mode i)"
+                            ToolTip="Le serveur de la boutique est en panne ? Les ventes peuvent passer par le serveur en ligne Lonnii (mode secours)."
+                            Style="{StaticResource SecondaryButton}" Click="ContinueOnline_Click" />
                 </StackPanel>
                 <TextBlock x:Name="HostHint" Style="{StaticResource PageSubtitle}" TextWrapping="Wrap" />
 
@@ -113,6 +118,10 @@
                         </Hyperlink>
                     </TextBlock>
                 </DockPanel>
+
+                <!-- Lonnii's support contact, set in the dashboard (Paramètres > Assistance); hidden when none. -->
+                <TextBlock x:Name="SupportContactText" Visibility="Collapsed" Margin="0,6,0,0" FontSize="11"
+                           TextWrapping="Wrap" TextAlignment="Right" Foreground="{DynamicResource TextSecondary}" />
 
                 <!-- Shown only when the host has no account yet. -->
                 <Border x:Name="SetupPanel" Visibility="Collapsed" Margin="0,16,0,0"

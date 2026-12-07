@@ -8,7 +8,10 @@ namespace Lonnii.Client.Features.Payments;
 /// <see cref="PaymentProviderRegistry.SettingsVisible"/> is on.</summary>
 public partial class PaymentProvidersDialog : Window
 {
-    private readonly Dictionary<string, List<PaymentProviderSettings>> _saved = PaymentSettingsStore.Load();
+    /// <summary>The espace being set up: each espace opened on this computer has its own accounts.</summary>
+    private readonly string? _groupId;
+
+    private readonly Dictionary<string, List<PaymentProviderSettings>> _saved;
 
     /// <summary>What is on screen right now, per provider, so Enregistrer reads the controls once.</summary>
     private readonly Dictionary<string, List<AccountEditor>> _editors = [];
@@ -16,11 +19,13 @@ public partial class PaymentProvidersDialog : Window
     private sealed record AccountEditor(
         PaymentProviderSettings Account, TextBox Label, CheckBox Enabled, Dictionary<string, Control> Fields, Border Card);
 
-    public PaymentProvidersDialog()
+    public PaymentProvidersDialog(string? groupId)
     {
+        _groupId = groupId;
+        _saved = PaymentSettingsStore.Load(groupId);
         InitializeComponent();
 
-        foreach (var provider in PaymentProviderRegistry.Planned)
+        foreach (var provider in PaymentProviderRegistry.Offered)
             Cards.Children.Add(BuildProviderCard(provider));
     }
 
@@ -39,9 +44,11 @@ public partial class PaymentProvidersDialog : Window
         var status = new TextBlock
         {
             Text = implemented
-                ? "Intégration disponible."
+                ? "1. Cliquez « + Ajouter un compte ».\n2. Donnez-lui un nom (ex. « LigdiCash caisse 1 »).\n"
+                  + "3. Collez l'Apikey et le Token fournis par LigdiCash.\n4. Cochez « Activer », puis Enregistrer."
                 : "Intégration à venir : les réglages sont enregistrés, mais aucun paiement n'est encore envoyé.",
             Margin = new Thickness(0, 4, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
         };
         status.SetResourceReference(TextBlock.StyleProperty, "PageSubtitle");
         panel.Children.Add(status);
@@ -135,9 +142,10 @@ public partial class PaymentProvidersDialog : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
-        var all = new Dictionary<string, List<PaymentProviderSettings>>();
+        // Providers no longer listed here keep whatever was saved for them.
+        var all = _saved.Where(p => !_editors.ContainsKey(p.Key)).ToDictionary(p => p.Key, p => p.Value);
 
-        foreach (var provider in PaymentProviderRegistry.Planned)
+        foreach (var provider in PaymentProviderRegistry.Offered)
         {
             var accounts = new List<PaymentProviderSettings>();
             foreach (var editor in _editors[provider.Id])
@@ -174,7 +182,7 @@ public partial class PaymentProvidersDialog : Window
             if (accounts.Count > 0) all[provider.Id] = accounts;
         }
 
-        PaymentSettingsStore.Save(all);
+        PaymentSettingsStore.Save(_groupId, all);
         DialogResult = true;
     }
 }

@@ -148,6 +148,9 @@
             </DockPanel>
         </Border>
 
+        <!-- Lonnii's announcements and maintenance notices (dashboard > Paramètres), one strip each. -->
+        <StackPanel x:Name="NoticePanel" DockPanel.Dock="Top" Visibility="Collapsed" />
+
         <!--
           Top navigation. Replaces the old menu bar and left sidebar: every module the
           user can reach now lives in this one bar, either as a direct pill (Chat,

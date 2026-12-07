@@ -22,6 +22,23 @@ DATA_DIR=/var/lib/lonnii-api
 BACKUP_DIR=/var/backups/lonnii
 SITE=www.lonnii.com
 
+# Switched off in the dashboard (Paramètres > Notifications > Rapport quotidien): nothing is sent.
+# Prints "off" when switched off, else the team's address set there (empty: keep REPORT_TO).
+SETTINGS_SAYS=$(python3 - "$DATA_DIR/platform-settings.json" 2>/dev/null <<'PY'
+import json, sys
+try:
+    n = (json.load(open(sys.argv[1])).get("notifications") or {})
+except Exception:
+    n = {}
+print("off" if n.get("dailyReport") is False else (n.get("email") or ""))
+PY
+)
+if [ "$SETTINGS_SAYS" = "off" ]; then
+  echo "$(date '+%F %T') daily report switched off in the dashboard"
+  exit 0
+fi
+[ -n "$SETTINGS_SAYS" ] && REPORT_TO="$SETTINGS_SAYS"
+
 # Every result is "section|ok-or-warn|text"; the email groups them into one card per section.
 SEC=""
 RESULTS=()

@@ -217,7 +217,12 @@ public sealed record GroupSessionResponse(string SessionToken, DateTime ExpiresA
 /// shop's copy that it reads was taken - how old everything the session shows is.
 /// </summary>
 public sealed record RemoteSessionResponse(
-    string SessionToken, DateTime ExpiresAt, DateTime SnapshotAt, GroupeDto Groupe);
+    string SessionToken, DateTime ExpiresAt, DateTime SnapshotAt, GroupeDto Groupe)
+{
+    /// <summary>The shop's server is down and sales are rung up on our server (see ModeSecours). Kept
+    /// up to date afterwards by the <see cref="ModeSecours.Header"/> header of every remote answer.</summary>
+    public bool ModeSecours { get; init; }
+}
 
 /// <summary>What a remote command asks for.</summary>
 public static class RemoteCommandTypes
@@ -271,7 +276,119 @@ public static class RemoteCommandTypes
     /// <summary>Change the espace colour: <c>Name</c> carries <c>#RRGGBB</c>, or empty for the
     /// Lonnii blue. <c>UserId</c> is the sender.</summary>
     public const string EspaceColor = "espace.color";
+
+    /// <summary>Hand the espace's "Admin général" to another member (<c>Name</c> carries their e-mail):
+    /// sent only by the Lonnii dashboard, applied as the shop's owner. The previous owner stays an
+    /// administrator. Hosts older than this type answer "inconnue" and change nothing.</summary>
+    public const string EspaceOwner = "espace.owner";
+
+    /// <summary>A sale made on our server while the shop's server was down (mode secours), handed to
+    /// the shop's host to take in as it is (<c>SecoursSale</c>). Applied whoever sold it, even someone
+    /// removed since: the customer already left with the goods and the receipt. Hosts older than this
+    /// type answer "inconnue" - our server must not start mode secours for them.</summary>
+    public const string VenteSecours = "vente.secours";
 }
+
+/// <summary>
+/// Mode secours: when a shop's server is down, its cashiers keep selling through our server ("i" mode),
+/// and the shop's server takes those sales in when it is back.
+/// </summary>
+public static class ModeSecours
+{
+    /// <summary>The letter in a mode secours sale's number, where the shop's counter puts its first digit:
+    /// <c>VNT-202612-S0000001</c>. The two series can never meet, so the number printed on the customer's
+    /// receipt is the sale's number for good.</summary>
+    public const char Letter = 'S';
+
+    /// <summary>The account mode secours payments are taken by and its caisse session belongs to - not a
+    /// person: the money is in no cashier's usual drawer, it is counted in the "Mode secours" session.</summary>
+    public const string AccountId = "mode-secours";
+
+    public const string CaisseName = "Mode secours";
+
+    /// <summary>On every answer to a remote session: "1" while mode secours is on for its shop, "0" otherwise.</summary>
+    public const string Header = "X-Mode-Secours";
+
+    /// <summary>Sent ("1") by a till or phone signed in from afar that has just failed to reach its shop's server
+    /// on the shop's own network: proof that the computer itself is down, not only the internet, so mode
+    /// secours starts after the shorter at-shop delay (5 min by default) instead of the usual 15.</summary>
+    public const string AtShopHeader = "X-Lonnii-At-Shop";
+
+    /// <summary><c>VNT-yyyyMM-S</c> + 7 digits.</summary>
+    public static bool IsSecoursNumber(string? numero) =>
+        numero is { Length: 19 } && numero.StartsWith("VNT-", StringComparison.Ordinal)
+        && numero[4..10].All(char.IsAsciiDigit) && numero[10] == '-' && numero[11] == Letter
+        && numero[12..].All(char.IsAsciiDigit);
+}
+
+/// <summary>
+/// A sale made in mode secours, exactly as our server computed it and printed it: the shop's host takes
+/// it in with the same id, number and amounts, and only moves its stock (below zero if need be).
+/// <paramref name="CashierUserId"/> is the shop's own account of the cashier (signed in with their
+/// shop login).
+/// </summary>
+public sealed record SecoursSaleDto(
+    string Id,
+    string NumeroVente,
+    DateTime DateVente,
+    string CashierUserId,
+    string? CashierName,
+    string? ClientNom,
+    string? ClientTelephone,
+    string? ClientEmail,
+    string? ServeurId,
+    string? ServeurNom,
+    string? ModePaiement,
+    string StatutPaiement,
+    decimal MontantTotal,
+    decimal? TvaRate,
+    decimal? TvaAmount,
+    decimal? PrelevementRate,
+    decimal? PrelevementAmount,
+    decimal? EffortGuerreAmount,
+    decimal? ConsigneAmount,
+    decimal? LivraisonAmount,
+    decimal AvoirAmount,
+    string? Notes,
+    IReadOnlyList<SecoursSaleItemDto> Items,
+    IReadOnlyList<SecoursPaymentDto> Paiements)
+{
+    /// <summary>Emballages taken, covered by the client's credit, credit left and owed before - as printed.
+    /// Empties handed back are not taken in mode secours.</summary>
+    public decimal? EmballagesPris { get; init; }
+    public decimal? EmballagesCredit { get; init; }
+    public decimal? EmballagesCreditRestant { get; init; }
+    public decimal? EmballagesDusAvant { get; init; }
+}
+
+/// <param name="StockQuantite">Whole base units taken from stock (a carton of 12 sold "en gros" is 12).</param>
+/// <param name="StockQuarts">Quarters of one unit taken on top (0-3).</param>
+public sealed record SecoursSaleItemDto(
+    string Id,
+    string? ProductId,
+    string NomProduit,
+    int Quantite,
+    int? Quarts,
+    decimal PrixUnitaire,
+    decimal PrixTotal,
+    decimal Discount,
+    string DiscountType,
+    string? Unite,
+    decimal? PrixFraction,
+    decimal? Consigne,
+    decimal? EmballagesPris,
+    int? EmballageContenance,
+    int StockQuantite,
+    int StockQuarts)
+{
+    public decimal? EmballagesCredit { get; init; }
+}
+
+public sealed record SecoursPaymentDto(string Id, decimal Montant, string ModePaiement, string? Reference, DateTime DatePaiement);
+
+/// <summary>What the shop's host did with one mode secours sale.</summary>
+/// <param name="BelowZero">Products this sale left below zero, for the owner's notification.</param>
+public sealed record SecoursImportResult(bool Imported, bool AlreadyThere, string? Error, IReadOnlyList<string> BelowZero);
 
 /// <summary>Where a remote command is: waiting for the shop, done, refused, or given up on.</summary>
 public static class RemoteCommandStatuses
@@ -339,7 +456,8 @@ public sealed record RemoteCommandDto(
     string? Path = null,
     string? Body = null,
     SaveCategoryRequest? ImportCategory = null,
-    SaveSupplierRequest? ImportSupplier = null);
+    SaveSupplierRequest? ImportSupplier = null,
+    SecoursSaleDto? SecoursSale = null);
 
 /// <summary>Answer (202) to a change made from afar on any screen: kept for the shop's host,
 /// which replays it when it next connects.</summary>
@@ -1020,7 +1138,11 @@ public sealed record ClientDto(
     decimal ConsigneVersee = 0,
     // The client's account under 41 Clients (41101…), for the grand livre; null for a name
     // only found on sales (never registered).
-    string? CompteNumero = null)
+    string? CompteNumero = null,
+    // Ticked for the automatic WhatsApp reminders (saved clients only).
+    bool RappelAuto = false,
+    // Date of the oldest sale still not fully paid: when the first automatic reminder becomes due.
+    DateTime? PlusAncienImpaye = null)
 {
     public bool IsRegistered => Id is not null;
 
@@ -1930,7 +2052,7 @@ public sealed record DeviceSeenDto(
 /// dashboard's "Temps réel". Same credentials as a licence refresh: the espace and one of its machines.
 /// </summary>
 public sealed record PresenceReportRequest(string GroupId, string DeviceId, IReadOnlyList<PresenceUserDto>? People,
-    IReadOnlyList<AssistanceSessionDto>? Assistance = null);
+    IReadOnlyList<AssistanceSessionDto>? Assistance = null, HostPowerDto? Power = null);
 
 /// <summary>
 /// Remote assistance opened at the shop (RustDesk), as its host reports it: open ones and those closed in
@@ -2185,6 +2307,10 @@ public sealed record MargeCategoryOptionDto(string Id, string Nom);
 /// <param name="EstimatedLines">Sale lines whose cost is <see cref="MargeCostSources.Estime"/>.</param>
 /// <param name="EstimatedRevenue">Revenue carried by those lines.</param>
 /// <param name="CategoryOptions">Every product category in the group, for the filter.</param>
+/// <param name="FixableEstimatedLines">Of <paramref name="EstimatedLines"/>, those whose product
+/// still exists under the name it was sold as: entering its purchase price makes them exact.
+/// The rest were sold as a product since deleted, or renamed and reused, before the cost at sale
+/// was recorded - nothing can make those exact. Null from a server that predates the field.</param>
 public sealed record MargesResponse(
     decimal TotalRevenue,
     decimal TotalCosts,
@@ -2207,7 +2333,8 @@ public sealed record MargesResponse(
     IReadOnlyList<MargeLineDto> Products,
     IReadOnlyList<MargeCategoryDto> Categories,
     IReadOnlyList<MargeMonthDto> Monthly,
-    IReadOnlyList<MargeCategoryOptionDto> CategoryOptions);
+    IReadOnlyList<MargeCategoryOptionDto> CategoryOptions,
+    int? FixableEstimatedLines = null);
 
 /// <summary>How far a forecast can be trusted - see <see cref="MargesPrevisionResponse.Fiabilite"/>.</summary>
 public static class MargePrevisionFiabilite
@@ -2910,7 +3037,28 @@ public sealed record ConnexionServeurDto(string Role, string Nom, string? Hote, 
 
 /// <summary>Response of <c>GET /api/parametres/connexion</c>.</summary>
 /// <param name="Active">Whether the espace was activated against the central server at all.</param>
-public sealed record ConnexionResponse(string Mode, bool Active, IReadOnlyList<ConnexionServeurDto> Serveurs);
+public sealed record ConnexionResponse(string Mode, bool Active, IReadOnlyList<ConnexionServeurDto> Serveurs)
+{
+    /// <summary>How the shop's server keeps itself awake; null from an older server.</summary>
+    public HostPowerDto? Power { get; init; }
+}
+
+/// <summary>
+/// The shop's server and sleep: whether it holds Windows awake, and whether this computer has Modern
+/// Standby (it may stop when the screen turns off unless the screen is kept on).
+/// </summary>
+/// <param name="Supported">False off a shop's Windows computer (our server, tests).</param>
+/// <param name="KeepAwake">Windows accepted "system required": the computer does not sleep, the screen still turns off.</param>
+/// <param name="ModernStandby">Recent laptop with Modern Standby ("S0 Low Power Idle").</param>
+/// <param name="KeepScreenOn">"Garder l'écran allumé" chosen for this computer.</param>
+/// <param name="ScreenHeld">Windows accepted "display required".</param>
+/// <param name="OnBattery">Unplugged right now; null when unknown, false for a computer without battery.</param>
+/// <param name="LidPresent">A laptop: closing the lid puts it to sleep whatever we ask.</param>
+public sealed record HostPowerDto(
+    bool Supported, bool KeepAwake, bool ModernStandby, bool KeepScreenOn, bool ScreenHeld, bool? OnBattery, bool LidPresent);
+
+/// <summary>Body of <c>PUT /api/parametres/connexion/ecran</c>.</summary>
+public sealed record KeepScreenOnRequest(bool KeepScreenOn);
 
 /// <summary>One line in the top bar's notification panel.</summary>
 /// <param name="Kind">stock, backup, annonce or caisse - the client picks an icon from it.</param>

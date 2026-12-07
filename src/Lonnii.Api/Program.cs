@@ -158,6 +158,11 @@ builder.Services.AddSingleton(new ImageStorageService(dataDirectory));
 // database, not in the system temp folder, since it can be hundreds of megabytes.
 builder.Services.AddSingleton(new EspaceTransferPaths(dataDirectory));
 builder.Services.AddSingleton(new Lonnii.Api.Features.Updates.UpdatePaths(dataDirectory));
+// Keeps a shop's computer from sleeping (the screen still turns off); our server only reports "not supported".
+builder.Services.AddSingleton(sp => new Lonnii.Api.Features.Infrastructure.HostPower(
+    dataDirectory, enabled: !databaseOptions.IsPostgres,
+    sp.GetRequiredService<ILogger<Lonnii.Api.Features.Infrastructure.HostPower>>()));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Lonnii.Api.Features.Infrastructure.HostPower>());
 builder.Services.AddSingleton(new Lonnii.Api.Features.Auth.PendingEspaceStore(dataDirectory));
 builder.Services.AddScoped<EspaceTransferService>();
 
@@ -182,6 +187,35 @@ builder.Services.AddSingleton(new Lonnii.Api.Features.Admin.ShopPresence(isServe
 builder.Services.AddSingleton(new Lonnii.Api.Features.Admin.AssistanceSessions(databaseOptions.IsPostgres ? dataDirectory : null));
 builder.Services.AddSingleton(new Lonnii.Api.Features.Remote.RemoteSessionTokens(jwtOptions.Secret));
 builder.Services.AddSingleton(new Lonnii.Api.Features.Remote.RemoteCommandStore(dataDirectory));
+// Mode secours: on our server, sales from "i" mode while a shop's server is silent (see SecoursMode).
+builder.Services.AddSingleton(new Lonnii.Api.Features.Remote.SecoursMode(dataDirectory,
+    TimeSpan.FromMinutes(Math.Max(1, builder.Configuration.GetValue("Lonnii:Secours:SilenceMinutes", 15)))));
+// Lonnii's own settings (dashboard Paramètres) on our server; on a shop's computer, what our server sends it.
+builder.Services.AddSingleton(sp => new Lonnii.Api.Features.Platform.PlatformSettingsStore(dataDirectory,
+    sp.GetRequiredService<Lonnii.Api.Features.Remote.SecoursMode>()));
+builder.Services.AddSingleton(new Lonnii.Api.Features.Platform.NoticeRelay(dataDirectory));
+// WhatsApp payment reminders through Meta, billed per reminder (only used on our server: a shop's computer asks it).
+builder.Services.AddSingleton(new Lonnii.Api.Features.Reminders.WhatsAppReminderStore(dataDirectory));
+builder.Services.AddSingleton<Lonnii.Api.Features.Reminders.IWhatsAppSender, Lonnii.Api.Features.Reminders.MetaWhatsAppSender>();
+builder.Services.AddSingleton<Lonnii.Api.Features.Reminders.WhatsAppReminderService>();
+builder.Services.AddHttpClient(Lonnii.Api.Features.Reminders.MetaWhatsAppSender.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(20));
+// The yearly subscription paid from the app, through Lonnii's own LigdiCash account (only used on our server).
+builder.Services.AddSingleton(new Lonnii.Api.Features.Subscriptions.SubscriptionPayStore(dataDirectory));
+builder.Services.AddSingleton<Lonnii.Api.Features.Subscriptions.ILigdiCashGateway, Lonnii.Api.Features.Subscriptions.LigdiCashGateway>();
+builder.Services.AddSingleton<Lonnii.Api.Features.Subscriptions.SubscriptionPayService>();
+builder.Services.AddHttpClient(Lonnii.Api.Features.Subscriptions.LigdiCashGateway.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30));
+// On a shop's computer: the daily run that hands the clients due a reminder to our server.
+builder.Services.AddSingleton(sp => new Lonnii.Api.Features.Reminders.ShopReminderRunner(
+    sp.GetRequiredService<IServiceScopeFactory>(), dataDirectory, sp.GetRequiredService<ILogger<Lonnii.Api.Features.Reminders.ShopReminderRunner>>()));
+if (!databaseOptions.IsPostgres) builder.Services.AddHostedService<Lonnii.Api.Features.Reminders.ShopReminderService>();
+builder.Services.AddSingleton<Lonnii.Api.Features.Reminders.CloudReminderRunner>();
+if (databaseOptions.IsPostgres) builder.Services.AddHostedService<Lonnii.Api.Features.Reminders.CloudReminderService>();
+if (!databaseOptions.IsPostgres) builder.Services.AddHostedService<Lonnii.Api.Features.Platform.NoticeRelayService>();
+else
+{
+    builder.Services.AddSingleton<Lonnii.Api.Features.Platform.PlatformNotifier>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<Lonnii.Api.Features.Platform.PlatformNotifier>());
+}
 builder.Services.AddSingleton(sp => new Lonnii.Api.Features.Remote.ReplicaStore(
     sp.GetRequiredService<BackupStore>(), dataDirectory));
 builder.Services.AddSingleton(new CloudBackupPaths(databasePath));
@@ -348,8 +382,11 @@ app.MapDesktopAdminEndpoints();
 app.MapAssistanceEndpoints();
 app.MapUpdateEndpoints();
 app.MapMobileUpdateEndpoints();
+Lonnii.Api.Features.Platform.PlatformEndpoints.MapNoticeEndpoints(app);
+Lonnii.Api.Features.Reminders.ShopReminderEndpoints.MapShopReminderEndpoints(app);
 // Installing is a shop computer's business; the licence server never installs anything.
 if (!databaseOptions.IsPostgres) app.MapUpdateInstallEndpoints();
+if (!databaseOptions.IsPostgres) Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayHost(app);
 
 /// <summary>Lets a client confirm it is talking to a Lonnii host before signing in.</summary>
 app.MapGet("/api/health", () => Results.Ok(new

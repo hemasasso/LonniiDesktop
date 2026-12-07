@@ -44,6 +44,40 @@ public static class CustomerInputKeys
 
     /// <summary>The one-time code the customer generates on their own phone (e.g. Orange Money's USSD code).</summary>
     public const string Otp = "otp";
+
+    /// <summary>The operator the cashier picked at the till (<see cref="MobileOperator.LigdiCashId"/>), as text.</summary>
+    public const string Operator = "operator";
+}
+
+/// <summary>
+/// One choice in the till's "Opérateur" list when the shop has a LigdiCash account. One
+/// LigdiCash account takes every operator, so the operator is picked per sale, not per account.
+/// </summary>
+/// <param name="LigdiCashId">LigdiCash's operator_id; null for "Autre": recorded as Mobile Money without going through LigdiCash, as before.</param>
+/// <param name="NeedsOtp">Orange: the customer reads out a code they generated. Moov: they approve on their own phone.</param>
+/// <param name="MinAmount">LigdiCash's smallest charge for this operator, in FCFA; the till refuses below it before sending.</param>
+/// <param name="Logo">File in Assets/Payments; <paramref name="Badge"/> on <paramref name="BadgeColor"/> when it is missing.</param>
+public sealed record MobileOperator(int? LigdiCashId, string Name, bool NeedsOtp, string Instruction,
+    decimal MinAmount = 0, decimal MaxAmount = 2_000_000,
+    string? Logo = null, string? Badge = null, string? BadgeColor = null, string? BadgeInk = null,
+    bool LogoOnWhite = false)
+{
+    public bool ThroughLigdiCash => LigdiCashId is not null;
+
+    /// <summary>
+    /// To add an operator LigdiCash supports, add its operator_id here. Burkina Faso has only
+    /// these two on LigdiCash's payin without redirection (developers.ligdicash.com,
+    /// reference/operateurs-supportes, checked 2026-12-05); limits from each operator's page.
+    /// </summary>
+    public static readonly IReadOnlyList<MobileOperator> All =
+    [
+        new(11, "Orange Money", NeedsOtp: true, "Le client compose *144*4*6# sur son téléphone et vous donne le code reçu.",
+            MinAmount: 10, Logo: "orange-money.png", Badge: "OM", BadgeColor: "#FF7900", BadgeInk: "#FFFFFF",
+            LogoOnWhite: true), // black arrow + "Money": unreadable on the dark theme without a white tile
+        new(12, "Moov Money", NeedsOtp: false, "Le client valide le paiement directement sur son téléphone.",
+            MinAmount: 100, Logo: "moov-money.png", Badge: "MM", BadgeColor: "#0066B3", BadgeInk: "#FFFFFF"),
+        new(null, "Autre", NeedsOtp: false, "Paiement reçu par un autre moyen : la vente est enregistrée en Mobile Money, sans passer par LigdiCash."),
+    ];
 }
 
 /// <summary>What Paramètres shows about a provider, what it asks the shop to fill in, and what the till asks the customer for.</summary>
@@ -61,7 +95,9 @@ public sealed record PaymentProviderInfo(
 public sealed record PaymentRequest(
     decimal Amount, string Currency, string Reference, IReadOnlyDictionary<string, string>? CustomerValues = null);
 
-public sealed record PaymentOutcome(bool Success, string? TransactionId = null, string? Error = null);
+/// <param name="Pending">Neither paid nor refused yet (the customer has not confirmed in time): ask
+/// again with <see cref="IPaymentProvider.ConfirmAsync"/> and <see cref="TransactionId"/>, never charge twice.</param>
+public sealed record PaymentOutcome(bool Success, string? TransactionId = null, string? Error = null, bool Pending = false);
 
 /// <summary>A way of taking a payment that is not cash. Implement it, register it, switch it on in Paramètres.</summary>
 public interface IPaymentProvider
@@ -73,6 +109,10 @@ public interface IPaymentProvider
 
     /// <summary>Takes the payment through <paramref name="account"/> - one of the shop's accounts of this provider.</summary>
     Task<PaymentOutcome> ChargeAsync(PaymentRequest request, PaymentProviderSettings account, CancellationToken ct = default);
+
+    /// <summary>Asks again about a charge that came back <see cref="PaymentOutcome.Pending"/>.</summary>
+    Task<PaymentOutcome> ConfirmAsync(string transactionId, PaymentProviderSettings account, CancellationToken ct = default) =>
+        Task.FromResult(new PaymentOutcome(false, transactionId, "Vérification non disponible pour ce moyen de paiement."));
 }
 
 /// <summary>The four planned providers and any implementation registered for them.</summary>
@@ -83,17 +123,20 @@ public static class PaymentProviderRegistry
     /// paiement. Off for the first deployment (decided 2026-10-11): payments ship in the
     /// update after it.
     /// </summary>
-    public static bool SettingsVisible { get; } = false;
+    /// Switched on 2026-12-05 with LigdiCash. Nothing changes at the till until an admin adds
+    /// and activates a LigdiCash account on that computer.
+    public static bool SettingsVisible { get; } = true;
 
     public static readonly IReadOnlyList<PaymentProviderInfo> Planned =
     [
+        // The operator is no longer a setting: one LigdiCash account takes Orange, Moov and the
+        // rest, and the cashier picks the operator per sale (MobileOperator.All). An account
+        // saved earlier with an operator_id still works; the till's choice wins.
         new(PaymentProviderIds.MobileMoney, "Mobile Money (LigdiCash)",
-            "Orange Money BF et Moov Money BF via l'agrégateur LigdiCash.",
+            "Orange Money, Moov Money… avec un seul compte LigdiCash. L'opérateur se choisit à chaque vente.",
             [
-                new("operator_id",  "Opérateur",         Hint: "11 = Orange Money BF · 12 = Moov Money BF"),
-                new("api_key",      "Apikey LigdiCash"),
+                new("api_key",      "Apikey LigdiCash",    Hint: "Clé « Apikey » de votre projet marchand LigdiCash"),
                 new("api_token",    "Token API LigdiCash", Secret: true),
-                new("store_name",   "Nom du compte",      Hint: "ex. Orange Money Caisse 1"),
             ],
             // Burkina Faso: the customer dials *144*4*6# on their phone to get a one-time code,
             // the cashier enters the phone number and that code, and LigdiCash / Orange answer
@@ -148,6 +191,14 @@ public static class PaymentProviderRegistry
             ]),
     ];
 
+    /// <summary>
+    /// What Paramètres → Moyens de paiement lists: LigdiCash only, since it covers every
+    /// operator (user's decision, 2026-12-05). The others stay planned; accounts already saved
+    /// for them are kept untouched.
+    /// </summary>
+    public static IEnumerable<PaymentProviderInfo> Offered =>
+        Planned.Where(p => p.Id == PaymentProviderIds.MobileMoney);
+
     private static readonly Dictionary<string, IPaymentProvider> Implemented = [];
 
     public static void Register(IPaymentProvider provider) => Implemented[provider.Info.Id] = provider;
@@ -156,9 +207,9 @@ public static class PaymentProviderRegistry
 
     public static bool IsImplemented(string id) => Implemented.ContainsKey(id);
 
-    /// <summary>The shop's switched-on accounts of one provider - what the till will offer.</summary>
-    public static IReadOnlyList<PaymentProviderSettings> EnabledAccounts(string providerId) =>
-        PaymentSettingsStore.Load().GetValueOrDefault(providerId)?.Where(a => a.Enabled).ToList() ?? [];
+    /// <summary>The espace's switched-on accounts of one provider - what the till will offer.</summary>
+    public static IReadOnlyList<PaymentProviderSettings> EnabledAccounts(string? groupId, string providerId) =>
+        PaymentSettingsStore.Load(groupId).GetValueOrDefault(providerId)?.Where(a => a.Enabled).ToList() ?? [];
 }
 
 /// <summary>
@@ -173,6 +224,11 @@ public sealed class PaymentProviderSettings
     /// <summary>What the cashier will see to tell accounts of the same kind apart, e.g. "Orange Money caisse 1".</summary>
     public string Label { get; set; } = string.Empty;
 
+    /// <summary>The espace (groupe) the account belongs to: a computer that opens two espaces keeps
+    /// a separate LigdiCash account for each. Null only for an account saved before accounts were
+    /// per espace: it shows in every espace until it is next saved, then belongs to that one.</summary>
+    public string? GroupId { get; set; }
+
     public bool Enabled { get; set; }
 
     /// <summary>Field key → value, per account. Secret fields hold a DPAPI-protected string (see <see cref="PaymentSettingsStore"/>), never the clear text.</summary>
@@ -181,17 +237,43 @@ public sealed class PaymentProviderSettings
 
 /// <summary>
 /// Per-machine store for the shop's <see cref="PaymentProviderSettings"/> accounts, in
-/// <c>%AppData%\Lonnii\payment-providers.json</c>. Per machine on purpose: these are merchant
-/// keys, and the shared database is readable by every till and by the web app. Secret values
-/// are encrypted for the current Windows user, so the file is useless if copied elsewhere.
+/// <c>%AppData%\Lonnii\payment-providers.json</c>, each tagged with its espace. Per machine on
+/// purpose: these are merchant keys, and the shared database is readable by every till and by
+/// the web app. Secret values are encrypted for the current Windows user, so the file is useless
+/// if copied elsewhere.
 /// </summary>
 public static class PaymentSettingsStore
 {
     private static readonly string FilePath = Path.Combine(
         Lonnii.Client.Services.ClientPaths.Root, "payment-providers.json");
 
-    /// <summary>Provider id → its accounts.</summary>
-    public static Dictionary<string, List<PaymentProviderSettings>> Load()
+    /// <summary>Provider id → the accounts of espace <paramref name="groupId"/> (plus any account
+    /// saved before accounts were per espace).</summary>
+    public static Dictionary<string, List<PaymentProviderSettings>> Load(string? groupId) =>
+        ReadFile()
+            .Select(p => (p.Key, Accounts: p.Value.Where(a => a.GroupId is null || a.GroupId == groupId).ToList()))
+            .Where(p => p.Accounts.Count > 0)
+            .ToDictionary(p => p.Key, p => p.Accounts);
+
+    /// <summary>Replaces espace <paramref name="groupId"/>'s accounts with <paramref name="ofGroup"/>;
+    /// other espaces' accounts are kept as they are. Accounts not yet tied to an espace were shown
+    /// in this one, so they are either saved here now or were removed.</summary>
+    public static void Save(string? groupId, Dictionary<string, List<PaymentProviderSettings>> ofGroup)
+    {
+        var all = ReadFile()
+            .ToDictionary(p => p.Key, p => p.Value.Where(a => a.GroupId is not null && a.GroupId != groupId).ToList());
+
+        foreach (var (providerId, accounts) in ofGroup)
+        {
+            foreach (var account in accounts) account.GroupId = groupId;
+            if (!all.TryGetValue(providerId, out var list)) all[providerId] = list = [];
+            list.AddRange(accounts);
+        }
+
+        WriteFile(all.Where(p => p.Value.Count > 0).ToDictionary(p => p.Key, p => p.Value));
+    }
+
+    private static Dictionary<string, List<PaymentProviderSettings>> ReadFile()
     {
         try
         {
@@ -204,7 +286,7 @@ public static class PaymentSettingsStore
         return [];
     }
 
-    public static void Save(Dictionary<string, List<PaymentProviderSettings>> all)
+    private static void WriteFile(Dictionary<string, List<PaymentProviderSettings>> all)
     {
         try
         {

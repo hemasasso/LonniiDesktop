@@ -223,7 +223,10 @@ public static class RemoteEndpoints
                 shop.CurrencyLabel, shop.CurrencyBefore, shop.PhotoUrl, shop.Color,
                 ActivityTypes.Normalize(shop.DesktopActivityType), shop.DesktopServicesStock,
                 // From afar nobody is asked: the choice is made at the shop.
-                ActivityTypeChosen: true)));
+                ActivityTypeChosen: true))
+        {
+            ModeSecours = http.RequestServices.GetRequiredService<SecoursMode>() is var secours && secours.IsActive(groupId, DateTime.UtcNow, secours.AtShop(groupId, http.Request)),
+        });
     }
 
     /// <summary>What the screen needs to say how old what it shows is.</summary>

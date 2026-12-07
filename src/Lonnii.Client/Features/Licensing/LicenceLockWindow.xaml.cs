@@ -29,6 +29,7 @@ public partial class LicenceLockWindow : Window
         _groupId = groupId;
         MessageText.Text = message;
         OfferRegistration(message);
+        Loaded += async (_, _) => await OfferPaymentAsync();
         Closing += (_, _) =>
         {
             if (!_renewed) Application.Current.Shutdown();
@@ -67,6 +68,32 @@ public partial class LicenceLockWindow : Window
     {
         if (message is not null && message.Contains("retiré", StringComparison.OrdinalIgnoreCase))
             RegisterButton.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Shows "Payer l'abonnement" when our server says the year is due (ended or nearly) and payable.</summary>
+    private async Task OfferPaymentAsync()
+    {
+        try
+        {
+            var status = await _session.Api.GetSubscriptionAsync(_groupId);
+            if (status.Payable && (status.Expired || status.Warn)) PayButton.Visibility = Visibility.Visible;
+        }
+        catch (ApiException) { }
+    }
+
+    private async void Pay_Click(object sender, RoutedEventArgs e)
+    {
+        PayButton.IsEnabled = false;
+        try
+        {
+            if (!await SubscriptionPayDialog.PayAsync(this, _groupId)) return;
+            // Paid: the check-in that follows renews the licence and lifts the lock.
+            Retry_Click(sender, e);
+        }
+        finally
+        {
+            PayButton.IsEnabled = true;
+        }
     }
 
     private void Register_Click(object sender, RoutedEventArgs e)

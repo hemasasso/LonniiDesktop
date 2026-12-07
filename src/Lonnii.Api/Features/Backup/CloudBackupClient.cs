@@ -45,6 +45,8 @@ public sealed class CloudBackupClient(IHttpClientFactory factory)
         request.Headers.Add("x-device-id", _deviceId);
         request.Headers.Add(BackupEndpoints.TokenHeader, _token);
         if (_epoch is not null) request.Headers.Add(BackupEndpoints.EpochHeader, _epoch);
+        // What this server can take in, so ours starts mode secours only for a shop that can.
+        request.Headers.Add(Lonnii.Api.Features.Remote.SecoursMode.FeatureHeader, RemoteCommandTypes.VenteSecours);
         return request;
     }
 
@@ -228,6 +230,65 @@ public sealed class CloudBackupClient(IHttpClientFactory factory)
         using var response = await SendAsync(Request(HttpMethod.Get, "update/latest"), ct);
         if (response.StatusCode == HttpStatusCode.NoContent) return null;
         return await response.Content.ReadFromJsonAsync<Lonnii.Shared.Security.UpdateManifest>(ct);
+    }
+
+    /// <summary>Lonnii's announcements for this espace's tills and phones; null from a server too old to have them.</summary>
+    public async Task<Lonnii.Api.Features.Platform.NoticeRelayResponse?> NoticesAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var response = await SendAsync(Request(HttpMethod.Get, "notices"), ct);
+            return await response.Content.ReadFromJsonAsync<Lonnii.Api.Features.Platform.NoticeRelayResponse>(ct);
+        }
+        catch (CloudBackupException e) when (e.Status == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    // --- WhatsApp payment reminders (sent and billed by our server, see Features/Reminders) ---
+
+    public async Task<ShopReminderStatus> ReminderStatusAsync(CancellationToken ct)
+    {
+        using var response = await SendAsync(Request(HttpMethod.Get, "reminders"), ct);
+        return (await response.Content.ReadFromJsonAsync<ShopReminderStatus>(ct))!;
+    }
+
+    public async Task<ShopReminderStatus> SetReminderActivationAsync(ShopReminderActivationRequest request, CancellationToken ct)
+    {
+        using var response = await SendAsync(Request(HttpMethod.Put, "reminders/activation", JsonContent.Create(request)), ct);
+        return (await response.Content.ReadFromJsonAsync<ShopReminderStatus>(ct))!;
+    }
+
+    public async Task<ReminderSendResponse> SendRemindersAsync(ReminderSendRequest request, CancellationToken ct)
+    {
+        using var response = await SendAsync(Request(HttpMethod.Post, "reminders/send", JsonContent.Create(request)), ct);
+        return (await response.Content.ReadFromJsonAsync<ReminderSendResponse>(ct))!;
+    }
+
+    public async Task<ReminderLogDto> ReminderLogAsync(string? month, CancellationToken ct)
+    {
+        var path = "reminders/log" + (month is null ? "" : "?month=" + Uri.EscapeDataString(month));
+        using var response = await SendAsync(Request(HttpMethod.Get, path), ct);
+        return (await response.Content.ReadFromJsonAsync<ReminderLogDto>(ct))!;
+    }
+
+    public async Task<SubscriptionStatusDto> SubscriptionStatusAsync(CancellationToken ct)
+    {
+        using var response = await SendAsync(Request(HttpMethod.Get, "subscription"), ct);
+        return (await response.Content.ReadFromJsonAsync<SubscriptionStatusDto>(ct))!;
+    }
+
+    public async Task<SubscriptionPayResult> PaySubscriptionAsync(SubscriptionPayRequest request, CancellationToken ct)
+    {
+        using var response = await SendAsync(Request(HttpMethod.Post, "subscription/pay", JsonContent.Create(request)), ct);
+        return (await response.Content.ReadFromJsonAsync<SubscriptionPayResult>(ct))!;
+    }
+
+    public async Task<SubscriptionPayResult> ConfirmSubscriptionAsync(SubscriptionConfirmRequest request, CancellationToken ct)
+    {
+        using var response = await SendAsync(Request(HttpMethod.Post, "subscription/confirm", JsonContent.Create(request)), ct);
+        return (await response.Content.ReadFromJsonAsync<SubscriptionPayResult>(ct))!;
     }
 
     public async Task DownloadUpdateAsync(string fileName, string path, CancellationToken ct)

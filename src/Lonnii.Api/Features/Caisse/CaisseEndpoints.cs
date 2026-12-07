@@ -386,13 +386,25 @@ public static class CaisseEndpoints
     /// backend/routes/ventes.js performs on every read of an open caisse, rather than trusting
     /// stale counters, since a sale or payment can land at any moment while the till is open.
     /// </summary>
+    /// <summary>
+    /// The sales a session counts: made during it, not cancelled, and either booked to it or rung up by
+    /// its cashier - except those booked to a "Mode secours" session. Those were sold through our server
+    /// while the shop's server was down (see SecoursSaleImport): they keep their seller, but their money
+    /// is counted in the Mode secours session, not in the seller's usual drawer.
+    /// </summary>
+    private static IQueryable<Lonnii.Data.Entities.Vente> SessionSales(
+        LonniiDbContext db, Lonnii.Data.Entities.Caisse caisse, DateTime asOf) =>
+        db.Ventes.AsNoTracking().Where(v => v.GroupId == caisse.GroupId
+            && v.DateVente >= caisse.DateOuverture && v.DateVente <= asOf
+            && v.StatutPaiement != StatutPaiement.Annule
+            && (v.CaisseId == caisse.Id
+                || (v.CreatedBy == caisse.UserId
+                    && !db.Caisses.Any(c => c.Id == v.CaisseId && c.UserId == ModeSecours.AccountId))));
+
     private static async Task<LiveStats> ComputeLiveStatsAsync(
         LonniiDbContext db, Lonnii.Data.Entities.Caisse caisse, DateTime asOf, CancellationToken ct)
     {
-        var ventes = await db.Ventes.AsNoTracking()
-            .Where(v => v.GroupId == caisse.GroupId && v.CreatedBy == caisse.UserId
-                && v.DateVente >= caisse.DateOuverture && v.DateVente <= asOf
-                && v.StatutPaiement != StatutPaiement.Annule)
+        var ventes = await SessionSales(db, caisse, asOf)
             .Select(v => new { v.MontantTotal, v.AvoirAmount, v.IsAvoirSolded })
             .ToListAsync(ct);
 
@@ -578,12 +590,9 @@ public static class CaisseEndpoints
         LonniiDbContext db, Lonnii.Data.Entities.Caisse caisse, CancellationToken ct)
     {
         var asOf = caisse.DateFermeture ?? DateTime.UtcNow;
-        var ventes = await db.Ventes.AsNoTracking()
+        var ventes = await SessionSales(db, caisse, asOf)
             .Include(v => v.Paiements)
-            .Where(v => v.GroupId == caisse.GroupId && v.CreatedBy == caisse.UserId
-                && v.DateVente >= caisse.DateOuverture && v.DateVente <= asOf
-                && v.StatutPaiement != StatutPaiement.Annule
-                && (v.ServeurId != null || v.ServeurNom != null))
+            .Where(v => v.ServeurId != null || v.ServeurNom != null)
             .ToListAsync(ct);
         if (ventes.Count == 0) return null;
 
@@ -725,10 +734,7 @@ public static class CaisseEndpoints
         LonniiDbContext db, Lonnii.Data.Entities.Caisse caisse, CancellationToken ct)
     {
         var asOf = caisse.DateFermeture ?? DateTime.UtcNow;
-        var ventes = await db.Ventes.AsNoTracking()
-            .Where(v => v.GroupId == caisse.GroupId && v.CreatedBy == caisse.UserId
-                && v.DateVente >= caisse.DateOuverture && v.DateVente <= asOf
-                && v.StatutPaiement != StatutPaiement.Annule)
+        var ventes = await SessionSales(db, caisse, asOf)
             .Select(v => new { v.Id, v.MontantTotal })
             .ToListAsync(ct);
         if (ventes.Count == 0) return 0;
@@ -747,11 +753,8 @@ public static class CaisseEndpoints
         LonniiDbContext db, Lonnii.Data.Entities.Caisse caisse, CancellationToken ct)
     {
         var asOf = caisse.DateFermeture ?? DateTime.UtcNow;
-        var ventes = await db.Ventes.AsNoTracking()
-            .Where(v => v.GroupId == caisse.GroupId && v.CreatedBy == caisse.UserId
-                && v.DateVente >= caisse.DateOuverture && v.DateVente <= asOf
-                && v.StatutPaiement != StatutPaiement.Annule
-                && (v.ConsigneAmount != null || v.ConsigneRendue != null))
+        var ventes = await SessionSales(db, caisse, asOf)
+            .Where(v => v.ConsigneAmount != null || v.ConsigneRendue != null)
             .Select(v => new { v.ConsigneAmount, v.ConsigneRendue })
             .ToListAsync(ct);
         var paidOut = await db.CaisseTransactions.AsNoTracking()

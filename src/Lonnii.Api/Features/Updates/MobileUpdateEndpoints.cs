@@ -31,8 +31,9 @@ public static class MobileUpdateEndpoints
     {
         var group = app.MapGroup("/api/mobile/update").AllowAnonymous();
 
-        group.MapGet("/latest", (UpdatePaths paths) =>
-            Read(paths) is { } info ? Results.Ok(info) : Results.NoContent());
+        // Paused from the dashboard (Paramètres > Mises à jour): offered to nobody until unpaused.
+        group.MapGet("/latest", (UpdatePaths paths, Lonnii.Api.Features.Platform.PlatformSettingsStore settings) =>
+            !settings.Current.Updates!.MobilePaused && Read(paths) is { } info ? Results.Ok(info) : Results.NoContent());
 
         group.MapGet("/files/{name}", (string name, UpdatePaths paths) =>
         {

@@ -72,8 +72,18 @@ public static class BackupEndpoints
         // New versions of the app: behind the same checks as the backup, so only a computer of an
         // online shop, not blocked and paid up, is given one. The files are those our own
         // /api/updates serves, which on this server is never exposed outside.
-        group.MapGet("/update/latest", (Lonnii.Api.Features.Updates.UpdatePaths paths) =>
-            Lonnii.Api.Features.Updates.UpdateEndpoints.Latest(paths));
+        // Paused from the dashboard (Paramètres > Mises à jour): offered to nobody, so the shops' computers
+        // drop their copy as for a withdrawn version, until it is unpaused.
+        group.MapGet("/update/latest", (Lonnii.Api.Features.Updates.UpdatePaths paths, Lonnii.Api.Features.Platform.PlatformSettingsStore settings) =>
+            settings.Current.Updates!.DesktopPaused ? Results.NoContent() : Lonnii.Api.Features.Updates.UpdateEndpoints.Latest(paths));
+
+        // Lonnii's announcements and support contact, for the shop's computer to show on its tills and phones.
+        group.MapGet("/notices", (HttpContext http, Lonnii.Api.Features.Platform.PlatformSettingsStore settings) =>
+        {
+            var now = DateTime.UtcNow;
+            return Results.Ok(new Lonnii.Api.Features.Platform.NoticeRelayResponse(
+                settings.NoticesFor(GroupOf(http), "desktop", now), settings.NoticesFor(GroupOf(http), "mobile", now)));
+        });
         group.MapGet("/update/files/{name}", (string name, Lonnii.Api.Features.Updates.UpdatePaths paths) =>
             Lonnii.Api.Features.Updates.UpdateEndpoints.File(name, paths));
 
@@ -105,6 +115,11 @@ public static class BackupEndpoints
             queue.FinishRelayed(GroupOf(http), id, result.Ok, result.Message)
                 ? Results.NoContent()
                 : Results.NotFound(new ApiError("Impression introuvable.")));
+
+        // WhatsApp payment reminders: the shop's status, its owner's choice, sending and its log.
+        Lonnii.Api.Features.Reminders.ReminderEndpoints.MapWhatsAppShop(group, GroupOf);
+        // The yearly subscription, paid from the app - reachable once it has ended, since that is when it is paid.
+        Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayShop(group, GroupOf, new AllowLapsedSubscription());
 
         group.MapPost("/commands/{id}/result", (
             string id, RemoteCommandResult result, HttpContext http,
@@ -167,6 +182,12 @@ public static class BackupEndpoints
                 new ApiError(groupe.BlockReason ?? "Cet espace est bloqué. Contactez le support."),
                 statusCode: StatusCodes.Status403Forbidden);
         }
+
+        // A shop's server talking to us: not silent, so no mode secours (and which kinds of request it knows).
+        var secoursMode = http.RequestServices.GetRequiredService<Lonnii.Api.Features.Remote.SecoursMode>();
+        secoursMode.NoteHost(groupId, http.Request.Headers[Lonnii.Api.Features.Remote.SecoursMode.FeatureHeader].FirstOrDefault() ?? "", DateTime.UtcNow);
+        // Where the shop's internet is: a till or phone calling from there is at the shop (SecoursMode.AtShop).
+        secoursMode.NoteHostAddress(groupId, Lonnii.Api.Features.Remote.SecoursMode.ClientAddress(http.Request));
 
         if (http.GetEndpoint()?.Metadata.GetMetadata<AllowLapsedSubscription>() is not null)
         {

@@ -38,12 +38,20 @@ public partial class ConfigurationView : UserControl
         Show(ConsumptionPanel, Priv.Gestion.ViewConsommation);
         Show(EspaceDataPanel, Priv.Gestion.ManageDonneesEspace);
         ActivityPanel.Visibility = _session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+        if (_session.IsAdmin || _session.IsAdminGeneral)
+        {
+            // Shown only once the dashboard switches API payments on for this shop.
+            var shopPay = new Lonnii.Client.Features.Payments.ShopPayConfigPanel(_session);
+            shopPay.NotAllowed += () => ShopPayPanel.Visibility = Visibility.Collapsed;
+            shopPay.Allowed += () => ShopPayPanel.Visibility = Visibility.Visible;
+            ShopPayHost.Content = shopPay;
+        }
 
         // Whichever section comes first on screen should not open with a gap above it.
         var first = new FrameworkElement[]
         {
             ConnexionPanel, ActivityPanel, CurrencyPanel, VentesSettingsPanel, StockSettingsPanel, ReceiptSettingsPanel,
-            PosteNamePanel, DeviceModePanel, CustomerDisplaySettingsPanel,
+            ShopPayPanel, PosteNamePanel, DeviceModePanel, CustomerDisplaySettingsPanel,
             BilanSettingsPanel, ConsumptionPanel, EspaceDataPanel,
         }.FirstOrDefault(p => p.Visibility == Visibility.Visible);
         if (first is Panel { Children.Count: > 0 } panel && panel.Children[0] is FrameworkElement header)

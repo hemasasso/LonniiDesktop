@@ -106,6 +106,8 @@ public partial class ClientManagerDialog : Window
             _reminderStatus = overview.Status;
             if (overview.Status is { } s && (s.Available || s.Activated))
             {
+                // Switched on for this shop in the dashboard: only then do Rappel and its bar appear.
+                ReminderButton.Visibility = Visibility.Visible;
                 RappelColumn.Visibility = Visibility.Visible;
                 RappelColumn.Header = s.Activated ? "Rappel auto" : "Rappel auto (inactif)";
                 RemindersBar.Visibility = Visibility.Visible;
@@ -117,13 +119,6 @@ public partial class ClientManagerDialog : Window
                 RemindersInfo.Text = (s.Activated ? $"Activés ({ReminderChannels.Label(s.Channel)}), {s.Rules.ScheduleLabel()}" : "Non activés : ouvrez « Programmation… »")
                     + $"  •  {overview.ClientsTicked} coché(s)  •  crédit {Money.Format(s.Credit)}"
                     + (unit > 0 ? $" (≈ {(int)(s.Credit / unit)} rappels)" : "");
-            }
-            else if (_session.IsAdmin && overview.Status is not null)
-            {
-                // Not offered yet: the bar tells the admin how to get it.
-                RemindersBar.Visibility = Visibility.Visible;
-                TickAllButton.Visibility = UntickAllButton.Visibility = SendNowButton.Visibility = Visibility.Collapsed;
-                RemindersInfo.Text = "Rappels automatiques par WhatsApp ou SMS : pas encore ouverts pour cette boutique, contactez Lonnii.";
             }
         }
         catch (ApiException) { }

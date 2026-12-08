@@ -222,12 +222,12 @@ public class ModeSecoursOnlineTests : IAsyncLifetime
         Assert.Equal($"VNT-{Month}-S0000002", next.NumeroVente);
     }
 
-    /// <summary>The customer is at the counter: a till or phone proven to be at the shop waits 5 minutes, not 15.</summary>
+    /// <summary>The customer is at the counter: a till or phone proven to be at the shop waits 1 minute, not 3.</summary>
     [Fact]
-    public async Task At_the_shop_mode_secours_starts_after_five_minutes_from_afar_after_fifteen()
+    public async Task At_the_shop_mode_secours_starts_after_one_minute_from_afar_after_three()
     {
         var (jwt, session) = await RemoteSessionAsync();
-        HostLastHeard(TimeSpan.FromMinutes(6));
+        HostLastHeard(TimeSpan.FromMinutes(2));
         // The shop's server last called from the shop's internet address.
         Secours.NoteHostAddress(GroupId, IPAddress.Parse("196.28.10.20"));
 
@@ -246,8 +246,8 @@ public class ModeSecoursOnlineTests : IAsyncLifetime
         var till = await SellAsync(jwt, session, 1, r => r.Headers.Add(ModeSecours.AtShopHeader, "1"));
         Assert.Equal(HttpStatusCode.Created, till.StatusCode);
 
-        // Under 5 minutes, not even at the shop.
-        HostLastHeard(TimeSpan.FromMinutes(3));
+        // Under 1 minute, not even at the shop.
+        HostLastHeard(TimeSpan.FromSeconds(30));
         Assert.Equal(HttpStatusCode.Accepted, (await SellAsync(jwt, session, 1, From("196.28.10.20"))).StatusCode);
     }
 
@@ -256,7 +256,7 @@ public class ModeSecoursOnlineTests : IAsyncLifetime
     {
         var (jwt, session) = await RemoteSessionAsync();
 
-        HostLastHeard(TimeSpan.FromMinutes(10)); // a cut, a restart: not yet
+        HostLastHeard(TimeSpan.FromMinutes(2)); // a cut, a restart: not yet
         Assert.Equal(HttpStatusCode.Accepted, (await SellAsync(jwt, session, 1)).StatusCode);
 
         HostLastHeard(TimeSpan.FromHours(49)); // not "down for a while" but gone: repair the computer

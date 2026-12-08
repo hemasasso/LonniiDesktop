@@ -104,3 +104,6 @@ public static class ShopPayFees
     public static decimal For(decimal amount, decimal percent, decimal threshold) =>
         amount < threshold || percent <= 0 ? 0m : Math.Floor(amount * percent / 100m);
 }
+
+/// <summary>A shop's state for its apps (GET /api/payments), with whether this person sees Lonnii's fee.</summary>
+public sealed record ShopPayOverview(ShopPayStatusDto? Status, string? Unavailable, bool SeeFee);

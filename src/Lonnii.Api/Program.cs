@@ -189,7 +189,7 @@ builder.Services.AddSingleton(new Lonnii.Api.Features.Remote.RemoteSessionTokens
 builder.Services.AddSingleton(new Lonnii.Api.Features.Remote.RemoteCommandStore(dataDirectory));
 // Mode secours: on our server, sales from "i" mode while a shop's server is silent (see SecoursMode).
 builder.Services.AddSingleton(new Lonnii.Api.Features.Remote.SecoursMode(dataDirectory,
-    TimeSpan.FromMinutes(Math.Max(1, builder.Configuration.GetValue("Lonnii:Secours:SilenceMinutes", 15)))));
+    TimeSpan.FromMinutes(Math.Max(1, builder.Configuration.GetValue("Lonnii:Secours:SilenceMinutes", 3)))));
 // Lonnii's own settings (dashboard Paramètres) on our server; on a shop's computer, what our server sends it.
 builder.Services.AddSingleton(sp => new Lonnii.Api.Features.Platform.PlatformSettingsStore(dataDirectory,
     sp.GetRequiredService<Lonnii.Api.Features.Remote.SecoursMode>()));
@@ -209,6 +209,7 @@ builder.Services.AddHttpClient(Lonnii.Api.Features.Subscriptions.LigdiCashGatewa
 // Shops' sales paid by mobile money through the API (their own LigdiCash keys; Lonnii's fee from a prepaid credit).
 builder.Services.AddSingleton(new Lonnii.Api.Features.ShopPayments.ShopPayStore(dataDirectory));
 builder.Services.AddSingleton<Lonnii.Api.Features.ShopPayments.ShopPayService>();
+builder.Services.AddScoped<Lonnii.Api.Features.ShopPayments.ShopPayAppEndpoints.Ctx>();
 // On a shop's computer: the daily run that hands the clients due a reminder to our server.
 builder.Services.AddSingleton(sp => new Lonnii.Api.Features.Reminders.ShopReminderRunner(
     sp.GetRequiredService<IServiceScopeFactory>(), dataDirectory, sp.GetRequiredService<ILogger<Lonnii.Api.Features.Reminders.ShopReminderRunner>>()));
@@ -389,12 +390,17 @@ app.MapUpdateEndpoints();
 app.MapMobileUpdateEndpoints();
 Lonnii.Api.Features.Platform.PlatformEndpoints.MapNoticeEndpoints(app);
 Lonnii.Api.Features.Reminders.ShopReminderEndpoints.MapShopReminderEndpoints(app);
+Lonnii.Api.Features.ShopPayments.ShopPayAppEndpoints.MapShopPayApp(app);
 // Installing is a shop computer's business; the licence server never installs anything.
 if (!databaseOptions.IsPostgres) app.MapUpdateInstallEndpoints();
 if (!databaseOptions.IsPostgres) Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayHost(app);
 Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayApp(app);
 // The page a customer opens by scanning a till's QR code: only on our server.
-if (databaseOptions.IsPostgres) Lonnii.Api.Features.ShopPayments.ShopPayEndpoints.MapShopPayPublic(app);
+if (databaseOptions.IsPostgres)
+{
+    Lonnii.Api.Features.ShopPayments.ShopPayEndpoints.MapShopPayPublic(app);
+    Lonnii.Api.Features.ShopPayments.PayPage.MapPayPage(app);
+}
 
 /// <summary>Lets a client confirm it is talking to a Lonnii host before signing in.</summary>
 app.MapGet("/api/health", () => Results.Ok(new

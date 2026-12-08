@@ -34,7 +34,7 @@
                     <Button x:Name="ShowSalesButton" Content="Voir ses ventes" Margin="6,0,0,0"
                             Style="{StaticResource SecondaryButton}" Click="ShowSales_Click" />
                     <Button x:Name="ReminderButton" Content="Rappel" Margin="6,0,0,0"
-                            Style="{StaticResource SecondaryButton}" Click="Reminder_Click" IsEnabled="False"
+                            Style="{StaticResource SecondaryButton}" Click="Reminder_Click" IsEnabled="False" Visibility="Collapsed"
                             ToolTip="Rappeler au client ce qu'il doit, par WhatsApp ou SMS depuis votre téléphone" />
                     <Button x:Name="EmballagesButton" Content="Retour emballages" Margin="6,0,0,0"
                             Style="{StaticResource SecondaryButton}" Click="Emballages_Click" IsEnabled="False"

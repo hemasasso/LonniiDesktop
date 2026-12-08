@@ -333,7 +333,8 @@ public partial class VentesView : UserControl
 
         // LigdiCash set up (or switched off) in Paramètres while Ventes stayed open: back here, the
         // Opérateur list appears or goes without another click.
-        IsVisibleChanged += (_, _) => { if (IsVisible) UpdateMobileOperatorPanel(); };
+        IsVisibleChanged += (_, _) => { if (IsVisible) { UpdateMobileOperatorPanel(); _ = RefreshShopPayAsync(); } };
+        _ = RefreshShopPayAsync();
 
         OpenCaisseButton.Visibility = _canAddPayment ? Visibility.Visible : Visibility.Collapsed;
         CaisseHistoryButton.Visibility = _canAddPayment && _canViewCaisseHistory ? Visibility.Visible : Visibility.Collapsed;
@@ -2774,6 +2775,19 @@ public partial class VentesView : UserControl
 
     /// <summary>This espace's active, filled-in LigdiCash accounts on this computer; empty = Mobile Money
     /// is recorded as it always was. Read each time: Paramètres may have changed them meanwhile.</summary>
+    private ShopPayOverview? _shopPay;
+
+    /// <summary>Payments through the API (shop keys on OCI, Lonnii fee from the prepaid credit).
+    /// Read when Ventes shows; when ready it replaces this computer's own LigdiCash keys.</summary>
+    private async Task RefreshShopPayAsync()
+    {
+        try { _shopPay = await _session.Api.GetShopPayAsync(); }
+        catch { _shopPay = null; }
+        UpdateMobileOperatorPanel();
+    }
+
+    private bool ShopPayOn => _shopPay?.Status is { Enabled: true };
+
     private List<PaymentProviderSettings> LigdiCashAccounts()
     {
         var provider = PaymentProviderRegistry.Get(PaymentProviderIds.MobileMoney);
@@ -2786,7 +2800,7 @@ public partial class VentesView : UserControl
     private void UpdateMobileOperatorPanel()
     {
         var mobile = VenteRapideCheck.IsChecked == true && _modePaiement is "mobile_money" or "mixte";
-        var show = mobile && LigdiCashAccounts().Count > 0;
+        var show = mobile && (ShopPayOn || LigdiCashAccounts().Count > 0);
         if (show && MobileOperatorCombo.Items.Count == 0)
         {
             MobileOperatorCombo.ItemsSource = MobileOperator.All;
@@ -3018,7 +3032,24 @@ public partial class VentesView : UserControl
             var provider = PaymentProviderRegistry.Get(PaymentProviderIds.MobileMoney);
             var accounts = LigdiCashAccounts();
             var op = MobileOperatorCombo.SelectedItem as MobileOperator ?? MobileOperator.All[0];
-            if (provider is not null && accounts.Count > 0 && op.ThroughLigdiCash)
+            if (ShopPayOn && op.ThroughLigdiCash)
+            {
+                // Switched on for the shop: the API route only. Not ready (credit used up, keys
+                // missing) says why instead of quietly falling back to the computer's keys.
+                if (_shopPay!.Status!.Ready != true)
+                {
+                    MessageBox.Show(Window.GetWindow(this), _shopPay.Status.Why ?? "Crédit paiement épuisé : rechargez.",
+                        "Paiement mobile", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    _ = RefreshShopPayAsync();
+                    return;
+                }
+                var apiDialog = new ApiPaymentDialog(Window.GetWindow(this), _session, mobileDue,
+                    $"V-{DateTime.Now:yyyyMMddHHmmss}", op, _shopPay.Status, _shopPay.SeeFee);
+                var ok = apiDialog.ShowDialog() == true;
+                _ = RefreshShopPayAsync();
+                if (!ok) return;
+            }
+            else if (provider is not null && accounts.Count > 0 && op.ThroughLigdiCash)
             {
                 var reference = $"V-{DateTime.Now:yyyyMMddHHmmss}";
                 var dialog = new MobileMoneyPaymentDialog(

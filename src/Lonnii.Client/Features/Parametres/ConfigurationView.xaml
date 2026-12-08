@@ -139,6 +139,11 @@
                 </StackPanel>
 
                 <!-- This computer's name, as the shop's phones see it when printing on a poste. -->
+                <StackPanel x:Name="ShopPayPanel" Visibility="Collapsed">
+                    <TextBlock Text="PAIEMENTS MOBILE MONEY PAR L'API" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
+                    <ContentControl x:Name="ShopPayHost" />
+                </StackPanel>
+
                 <StackPanel x:Name="PosteNamePanel" Visibility="Collapsed">
                     <TextBlock Text="NOM DE CE POSTE" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
                     <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"

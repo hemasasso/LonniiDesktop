@@ -91,10 +91,10 @@ public class PlatformSettingsTests : IAsyncLifetime
         Assert.Equal(PlatformSettingsStore.MaxTextLength, a.Text.Length);
         Assert.Equal("info", a.Type);
         Assert.Equal([ShopA], a.ShopIds!);
-        Assert.Equal(new SecoursSettings(10, 168, 5), clean.Secours);
-        // The at-shop delay is never longer than the usual one, and never under 3 minutes.
+        Assert.Equal(new SecoursSettings(2, 168, 1), clean.Secours);
+        // The at-shop delay is never longer than the usual one, and never under 1 minute.
         Assert.Equal(15, PlatformSettingsStore.Normalize(new PlatformSettingsDto(Secours: new SecoursSettings(15, 48, 50))).Secours!.AtShopSilenceMinutes);
-        Assert.Equal(3, PlatformSettingsStore.Normalize(new PlatformSettingsDto(Secours: new SecoursSettings(15, 48, 0))).Secours!.AtShopSilenceMinutes);
+        Assert.Equal(1, PlatformSettingsStore.Normalize(new PlatformSettingsDto(Secours: new SecoursSettings(15, 48, 0))).Secours!.AtShopSilenceMinutes);
         Assert.Equal(new NewShopDefaults(1, 60, null), clean.NewShops);
         Assert.Null(clean.Notifications!.Email);
         Assert.NotNull(clean.Maintenance);

@@ -273,6 +273,16 @@ public sealed class CloudBackupClient(IHttpClientFactory factory)
         return (await response.Content.ReadFromJsonAsync<ReminderLogDto>(ct))!;
     }
 
+    /// <summary>Shop payments through the API (ShopPayEndpoints): one call under /api/backup/payments, answered as is.
+    /// Null for a call without a body (204).</summary>
+    public async Task<T?> PaymentsAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
+    {
+        using var response = await SendAsync(Request(method, "payments" + (path.Length > 0 ? "/" + path.TrimStart('/') : ""),
+            body is null ? null : JsonContent.Create(body)), ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NoContent) return default;
+        return await response.Content.ReadFromJsonAsync<T>(ct);
+    }
+
     public async Task<SubscriptionStatusDto> SubscriptionStatusAsync(CancellationToken ct)
     {
         using var response = await SendAsync(Request(HttpMethod.Get, "subscription"), ct);

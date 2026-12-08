@@ -316,10 +316,12 @@ public class WhatsAppReminderTests : IAsyncLifetime
         Service.SetActivation(GroupId, new ShopReminderActivationRequest(true, new ReminderRules(7, 7, 3), "Sasso"), DateTime.UtcNow);
 
         var runner = _factory.Services.GetRequiredService<CloudReminderRunner>();
-        Assert.Equal("1 rappel(s) envoyé(s).", await runner.RunAsync(GroupId, DateTime.UtcNow, default));
+        // Inside the programmed hours (9 h - 21 h), whatever time the suite runs.
+        var at = DateTime.UtcNow.Date.AddHours(10);
+        Assert.Equal("1 rappel(s) envoyé(s).", await runner.RunAsync(GroupId, at, default));
         Assert.Equal("22670123456", Assert.Single(_sender.Sent).Number);
         // The next day the billing log says she was just reminded.
-        Assert.Equal("Aucun client à rappeler aujourd'hui.", await runner.RunAsync(GroupId, DateTime.UtcNow.AddDays(1), default));
+        Assert.Equal("Aucun client à rappeler aujourd'hui.", await runner.RunAsync(GroupId, at.AddDays(1), default));
     }
 
     private static ClientDto Owing(string id, decimal reste, DateTime oldest, string? phone = "70123456") =>

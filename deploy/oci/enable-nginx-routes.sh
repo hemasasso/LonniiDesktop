@@ -89,6 +89,15 @@ location ^~ /api/parametres/recu/ { proxy_pass http://127.0.0.1:5280; include /w
 location = /api/parametres/consommation { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }
 location = /api/parametres/connexion    { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }
 location /api/mobile/update/           { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }
+# Phones signed in online: automatic reminders, the yearly subscription, payments through the API (Node has none of these).
+location = /api/reminders      { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }
+location ^~ /api/reminders/    { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }
+location ^~ /api/subscription/ { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }
+location = /api/payments       { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }
+location ^~ /api/payments/     { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }
+# A till's QR code: the customer's payment page and its calls (ShopPayEndpoints; Node has no /p).
+location ^~ /p/                { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }
+location ^~ /api/p/            { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }
 # Admin dashboard (dashboard-lonniib.com), Lonnii Desktop side. Node has nothing under /api/admin
 # (its admin routes are /admin and /dashboard-admin, at the root).
 location ^~ /api/admin/        { proxy_pass http://127.0.0.1:5280; include /www/server/nginx/conf/lonnii-api-proxy.conf; }

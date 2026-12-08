@@ -739,6 +739,41 @@ public class LonniiApiClient
     public Task<ClientRappelBulkResult> SetClientsRappelAsync(IReadOnlyList<string> ids, bool rappelAuto, CancellationToken ct = default) =>
         SendAsync<ClientRappelBulkResult>(HttpMethod.Put, "api/ventes/clients/rappel", new ClientRappelBulkRequest(ids, rappelAuto), ct);
 
+    // --- Payments through the API (LigdiCash via our server: the shop's keys, Lonnii's fee) ---
+
+    public Task<ShopPayOverview> GetShopPayAsync(CancellationToken ct = default) =>
+        GetAsync<ShopPayOverview>("api/payments", ct);
+
+    public Task<ShopPayStatusDto> SetShopPayKeysAsync(string apiKey, string? apiToken, CancellationToken ct = default) =>
+        SendAsync<ShopPayStatusDto>(HttpMethod.Put, "api/payments/keys", new ShopPayKeysRequest(apiKey, apiToken), ct);
+
+    public Task<ShopPayStatusDto> SetShopPayActivationAsync(bool enabled, CancellationToken ct = default) =>
+        SendAsync<ShopPayStatusDto>(HttpMethod.Put, "api/payments/activation", new ShopPayActivationRequest(enabled), ct);
+
+    public Task<ShopPayResult> ShopPayAsync(ShopPayRequest request, CancellationToken ct = default) =>
+        PostAsync<ShopPayResult>("api/payments/pay", request, ct);
+
+    public Task<ShopPayResult> ConfirmShopPayAsync(string token, CancellationToken ct = default) =>
+        PostAsync<ShopPayResult>("api/payments/confirm", new ShopPayConfirmRequest(token), ct);
+
+    public Task<TillQrDto> GetTillQrAsync(string tillId, string? name, CancellationToken ct = default) =>
+        GetAsync<TillQrDto>($"api/payments/tills/{Uri.EscapeDataString(tillId)}?name={Uri.EscapeDataString(name ?? "")}", ct);
+
+    public Task<TillQrStateDto> OpenTillQrAsync(TillQrOpenRequest request, CancellationToken ct = default) =>
+        PostAsync<TillQrStateDto>("api/payments/qr", request, ct);
+
+    public Task<TillQrStateDto> GetTillQrStateAsync(string tillId, CancellationToken ct = default) =>
+        GetAsync<TillQrStateDto>($"api/payments/qr/{Uri.EscapeDataString(tillId)}", ct);
+
+    public Task CancelTillQrAsync(string tillId, CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Delete, $"api/payments/qr/{Uri.EscapeDataString(tillId)}", null, ct);
+
+    public Task<ShopPayResult> TopUpShopPayAsync(ShopCreditTopUpRequest request, CancellationToken ct = default) =>
+        PostAsync<ShopPayResult>("api/payments/topup", request, ct);
+
+    public Task<ShopPayLogDto> GetShopPayLogAsync(string? month = null, CancellationToken ct = default) =>
+        GetAsync<ShopPayLogDto>("api/payments/log" + (month is null ? "" : "?month=" + Uri.EscapeDataString(month)), ct);
+
     public Task<ReminderLogDto> GetReminderLogAsync(string? month = null, CancellationToken ct = default) =>
         GetAsync<ReminderLogDto>("api/reminders/log" + (month is null ? "" : "?month=" + Uri.EscapeDataString(month)), ct);
 

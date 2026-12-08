@@ -34,7 +34,7 @@ public sealed record MaintenanceSettings(
 /// <summary>Mode secours delays (see SecoursMode): silence before it may start, and the longest outage it covers.
 /// <paramref name="AtShopSilenceMinutes"/>: the shorter silence for a till or phone at the shop that cannot reach
 /// the shop's server on the shop's own network (never longer than <paramref name="SilenceMinutes"/>).</summary>
-public sealed record SecoursSettings(int SilenceMinutes = 15, int MaxOutageHours = 48, int AtShopSilenceMinutes = 5);
+public sealed record SecoursSettings(int SilenceMinutes = 3, int MaxOutageHours = 48, int AtShopSilenceMinutes = 1);
 
 /// <summary>What the dashboard's approval form starts from for a new shop.</summary>
 public sealed record NewShopDefaults(int MaxDevices = 3, int SubscriptionMonths = 12, decimal? Montant = null);
@@ -154,9 +154,9 @@ public sealed class PlatformSettingsStore
                 Clean(s.Support.Email, 120), Clean(s.Support.Hours, 120));
 
         var secours = s.Secours ?? new SecoursSettings();
-        var silence = Math.Clamp(secours.SilenceMinutes, 10, 120);
+        var silence = Math.Clamp(secours.SilenceMinutes, 2, 120);
         secours = new SecoursSettings(silence, Math.Clamp(secours.MaxOutageHours, 6, 168),
-            Math.Clamp(secours.AtShopSilenceMinutes, 3, silence));
+            Math.Clamp(secours.AtShopSilenceMinutes, 1, silence));
 
         var shops = s.NewShops ?? new NewShopDefaults();
         shops = new NewShopDefaults(

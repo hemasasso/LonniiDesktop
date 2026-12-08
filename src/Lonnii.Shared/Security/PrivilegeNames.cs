@@ -111,6 +111,8 @@ public static class Priv
         /// </summary>
         public const string ViewAllVentes = "can_view_all_ventes";
         public const string CreateVente = "can_create_vente";
+        /// <summary>Sees Lonnii's fee on payments through the API (admins always do).</summary>
+        public const string ViewFraisLonnii = "can_view_frais_lonnii";
         public const string EditVente = "can_edit_vente";
         public const string DeleteVente = "can_delete_vente";
         public const string ViewVenteDetails = "can_view_vente_details";

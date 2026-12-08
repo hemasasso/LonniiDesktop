@@ -16,10 +16,10 @@ namespace Lonnii.Api.Features.Remote;
 /// to run a shop on our server without its computer). The shop's server talks to us every few seconds
 /// (it asks for remote commands every 3 s, and reports presence every minute or five), so:
 /// <list type="bullet">
-/// <item>it must have said nothing at all for <see cref="Silence"/> - 15 minutes by default,
+/// <item>it must have said nothing at all for <see cref="Silence"/> - 3 minutes by default,
 /// <c>Lonnii:Secours:SilenceMinutes</c>. A phone that just cannot see the server, a short internet cut or
 /// a restart never gets there; as long as we hear the server, sales from afar are only kept for it.
-/// A till or phone AT the shop waits only <see cref="AtShopSilence"/>, 5 minutes by default: the customer is
+/// A till or phone AT the shop waits only <see cref="AtShopSilence"/>, 1 minute by default (the server calls every 3 s): the customer is
 /// at the counter, and the computer itself - not only the internet - is down. "At the shop" is proven by
 /// either: the request comes from the internet address the shop's server last called us from (so the shop's
 /// internet works and only its computer is silent), or a till pinned to the shop's server has just searched
@@ -52,7 +52,7 @@ public sealed class SecoursMode
     public TimeSpan Silence { get; private set; }
 
     /// <summary>The shorter silence for a device at the shop (never longer than <see cref="Silence"/>).</summary>
-    public TimeSpan AtShopSilence { get; private set; } = TimeSpan.FromMinutes(5);
+    public TimeSpan AtShopSilence { get; private set; } = TimeSpan.FromMinutes(1);
 
     /// <summary>Past this without a word from the shop's server, no more mode secours.</summary>
     public static readonly TimeSpan DefaultMaxOutage = TimeSpan.FromHours(48);
@@ -134,7 +134,7 @@ public sealed class SecoursMode
 
     public SecoursMode(string dataDirectory, TimeSpan? silence = null)
     {
-        Silence = silence ?? TimeSpan.FromMinutes(15);
+        Silence = silence ?? TimeSpan.FromMinutes(3);
         _root = Path.Combine(dataDirectory, "secours");
         Directory.CreateDirectory(_root);
         _features = ReadJson<Dictionary<string, HostFeatures>>(FeaturesPath) ?? [];

@@ -209,6 +209,7 @@ public static class PrivilegeCatalog
             "Consulter les ventes de tous les utilisateurs, pas seulement les siennes", ventes, false);
 
         yield return new(Priv.Gestion.CreateVente, "Créer une vente", "Enregistrer une nouvelle vente", ventes, false);
+        yield return new(Priv.Gestion.ViewFraisLonnii, "Voir les frais Lonnii", "Voir les frais Lonnii sur les paiements mobile money par l'API", ventes, false);
         yield return new(Priv.Gestion.EditVente, "Modifier une vente", "Modifier les informations d'une vente", ventes, false);
         yield return new(Priv.Gestion.DeleteVente, "Supprimer une vente", "Supprimer une vente (sans paiements)", ventes, true);
         yield return new(Priv.Gestion.ViewVenteDetails, "Détails de vente", "Voir les détails complets d'une vente", ventes, false);

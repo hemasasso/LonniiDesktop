@@ -5,6 +5,7 @@
 # Runs each step in order and stops at the first failure. Keeps a dated backup, puts back the
 # server's own SQLite (the bundled one needs a newer glibc than Oracle Linux 8 has), checks
 # /api/health, and if the new version does not come up, restores the backup and starts it again.
+# If /tmp/enable-nginx-routes.sh is there too, the nginx routes are refreshed after the swap.
 # Optional: a SQL script given as argument is applied first, as Admin_Lonnii_41 (password asked):
 #   sudo bash /tmp/deploy-api.sh /tmp/031_device_hardware_signature.sql
 set -euo pipefail
@@ -61,5 +62,10 @@ echo "systemctl: $(systemctl is-active lonnii-api)"
 curl -s http://127.0.0.1:5280/api/health; echo
 step "Errors in the last minutes (empty is good)"
 journalctl -u lonnii-api --since "3 min ago" --no-pager | grep -iE "fail|exception|column|relation" || echo "(none)"
+if [ -f /tmp/enable-nginx-routes.sh ]; then
+  step "nginx routes (new paths such as /p/ for the QR payment page)"
+  bash /tmp/enable-nginx-routes.sh
+  rm -f /tmp/enable-nginx-routes.sh
+fi
 rm -f "$PKG"
 echo; echo "Done. Backup kept at $BACKUP"

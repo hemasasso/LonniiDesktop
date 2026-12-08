@@ -120,6 +120,8 @@ public static class BackupEndpoints
         Lonnii.Api.Features.Reminders.ReminderEndpoints.MapWhatsAppShop(group, GroupOf);
         // The yearly subscription, paid from the app - reachable once it has ended, since that is when it is paid.
         Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayShop(group, GroupOf, new AllowLapsedSubscription());
+        // Mobile-money payments of the shop's sales through the API (its own LigdiCash keys, Lonnii's fee).
+        Lonnii.Api.Features.ShopPayments.ShopPayEndpoints.MapShopPayShop(group, GroupOf);
 
         group.MapPost("/commands/{id}/result", (
             string id, RemoteCommandResult result, HttpContext http,

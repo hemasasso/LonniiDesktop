@@ -206,6 +206,9 @@ builder.Services.AddSingleton(new Lonnii.Api.Features.Subscriptions.Subscription
 builder.Services.AddSingleton<Lonnii.Api.Features.Subscriptions.ILigdiCashGateway, Lonnii.Api.Features.Subscriptions.LigdiCashGateway>();
 builder.Services.AddSingleton<Lonnii.Api.Features.Subscriptions.SubscriptionPayService>();
 builder.Services.AddHttpClient(Lonnii.Api.Features.Subscriptions.LigdiCashGateway.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30));
+// Shops' sales paid by mobile money through the API (their own LigdiCash keys; Lonnii's fee from a prepaid credit).
+builder.Services.AddSingleton(new Lonnii.Api.Features.ShopPayments.ShopPayStore(dataDirectory));
+builder.Services.AddSingleton<Lonnii.Api.Features.ShopPayments.ShopPayService>();
 // On a shop's computer: the daily run that hands the clients due a reminder to our server.
 builder.Services.AddSingleton(sp => new Lonnii.Api.Features.Reminders.ShopReminderRunner(
     sp.GetRequiredService<IServiceScopeFactory>(), dataDirectory, sp.GetRequiredService<ILogger<Lonnii.Api.Features.Reminders.ShopReminderRunner>>()));
@@ -390,6 +393,8 @@ Lonnii.Api.Features.Reminders.ShopReminderEndpoints.MapShopReminderEndpoints(app
 if (!databaseOptions.IsPostgres) app.MapUpdateInstallEndpoints();
 if (!databaseOptions.IsPostgres) Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayHost(app);
 Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayApp(app);
+// The page a customer opens by scanning a till's QR code: only on our server.
+if (databaseOptions.IsPostgres) Lonnii.Api.Features.ShopPayments.ShopPayEndpoints.MapShopPayPublic(app);
 
 /// <summary>Lets a client confirm it is talking to a Lonnii host before signing in.</summary>
 app.MapGet("/api/health", () => Results.Ok(new

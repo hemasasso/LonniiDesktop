@@ -77,6 +77,7 @@ public static partial class DesktopAdminEndpoints
         // WhatsApp reminders: Meta setup, each shop's switch, price, month and payment.
         Lonnii.Api.Features.Reminders.ReminderEndpoints.MapWhatsAppAdmin(group);
         Lonnii.Api.Features.Subscriptions.SubscriptionPayEndpoints.MapSubscriptionPayAdmin(group);
+        Lonnii.Api.Features.ShopPayments.ShopPayEndpoints.MapShopPayAdmin(group);
 
         group.MapDelete("/shops/{id}/devices/{deviceId}", RevokeDeviceAsync)
             .RequireDashboardPermission(ManageDevicesPermission);

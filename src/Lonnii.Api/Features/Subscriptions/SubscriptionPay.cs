@@ -172,7 +172,7 @@ public sealed class LigdiCashGateway(IHttpClientFactory http, ILogger<LigdiCashG
             {
                 invoice = new
                 {
-                    items = new[] { new { name = "Abonnement Lonnii", description, quantity = 1, unit_price = amount, total_price = amount } },
+                    items = new[] { new { name = description.Length > 60 ? description[..60] : description, description, quantity = 1, unit_price = amount, total_price = amount } },
                     total_amount = amount,
                     devise = "XOF",
                     description,

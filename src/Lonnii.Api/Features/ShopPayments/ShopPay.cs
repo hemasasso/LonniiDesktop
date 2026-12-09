@@ -345,7 +345,7 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
 
     /// <summary>The till's current QR request (one at a time per till; only in memory: a restart drops them).</summary>
     private sealed record QrRequest(string GroupId, string TillId, decimal Amount, string? Reference, DateTime ExpiresAt,
-        string? Token = null, string? Message = null, bool Cancelled = false);
+        string? Token = null, string? Message = null, bool Cancelled = false, int? OperatorId = null, string? Error = null);
 
     private readonly ConcurrentDictionary<(string, string), QrRequest> _qr = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
@@ -507,7 +507,8 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
             return new(ShopPayStatuses.Failed, running.Amount, running.Token, "Un paiement est en cours de validation sur cette caisse : attendez sa fin.", running.ExpiresAt);
 
         store.TillFor(groupId, request.TillId, request.TillName, now);
-        var qr = new QrRequest(groupId, request.TillId, request.Amount, Trim(request.Reference, 60), now + QrWait);
+        var op = request.OperatorId is Orange or Moov ? request.OperatorId : null;
+        var qr = new QrRequest(groupId, request.TillId, request.Amount, Trim(request.Reference, 60), now + QrWait, OperatorId: op);
         _qr[(groupId, request.TillId)] = qr;
         return new(ShopPayStatuses.Waiting, qr.Amount, null, "En attente du paiement du client.", qr.ExpiresAt, FeeOf(groupId, qr.Amount));
     }
@@ -521,9 +522,15 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
         if (qr.Token is null)
         {
             if (now > qr.ExpiresAt) return new(ShopPayStatuses.Closed, qr.Amount, null, "Temps écoulé : personne n'a payé.", qr.ExpiresAt);
-            return new(ShopPayStatuses.Waiting, qr.Amount, null, qr.Message ?? "En attente du paiement du client.", qr.ExpiresAt, FeeOf(groupId, qr.Amount));
+            return new(ShopPayStatuses.Waiting, qr.Amount, null, "En attente du paiement du client.", qr.ExpiresAt, FeeOf(groupId, qr.Amount), qr.Error);
         }
         var result = await ConfirmAsync(groupId, qr.Token, now, ct);
+        if (result.Status == ShopPayStatuses.Failed)
+        {
+            // Did not go through: the cashier is told why, and the same request waits for another try.
+            _qr[(groupId, tillId)] = qr with { Token = null, Error = result.Message, ExpiresAt = now + QrWait };
+            return new(ShopPayStatuses.Waiting, qr.Amount, null, "En attente du paiement du client.", now + QrWait, FeeOf(groupId, qr.Amount), result.Message);
+        }
         return new(result.Status, qr.Amount, qr.Token, result.Message, qr.ExpiresAt, result.Fee);
     }
 
@@ -542,7 +549,7 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
             return new(name, false, null, null, "Aucun paiement en attente à cette caisse. Demandez au caissier.");
         if (qr.Token is not null)
             return new(name, false, qr.Amount, null, "Paiement en cours de validation : suivez les indications sur votre téléphone.");
-        return new(name, true, qr.Amount, qr.ExpiresAt, null);
+        return new(name, true, qr.Amount, qr.ExpiresAt, null, qr.OperatorId);
     }
 
     /// <summary>The customer pays the amount their till waits for. Only one payment per request.</summary>
@@ -558,10 +565,11 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
                 return new(ShopPayStatuses.Closed, null, "Aucun paiement en attente à cette caisse. Demandez au caissier.");
             if (qr.Token is not null) return new(ShopPayStatuses.Pending, null, "Paiement déjà lancé : suivez les indications sur votre téléphone.");
 
-            var result = await PayAsync(found.GroupId, shopName(found.GroupId) ?? "", new ShopPayRequest(qr.Amount, request.OperatorId,
+            var result = await PayAsync(found.GroupId, shopName(found.GroupId) ?? "", new ShopPayRequest(qr.Amount, qr.OperatorId ?? request.OperatorId,
                 request.Phone, request.Otp, qr.Reference, found.TillId), ShopPayKinds.Qr, now, ct);
-            if (result.Token is not null) _qr[key] = qr with { Token = result.Token, Message = result.Message };
-            else _qr[key] = qr with { Message = result.Message };
+            // A start that failed (wrong OTP, LigdiCash down…) is kept for the cashier, in the cashier's words.
+            if (result.Token is not null) _qr[key] = qr with { Token = result.Token, Message = result.Message, Error = null };
+            else _qr[key] = qr with { Message = result.Message, Error = result.Message };
             // The customer never sees Lonnii's fee nor the payment's reference, nor the shop's own problems.
             return result with { Token = null, Fee = 0m, Message = ForCustomer(result) };
         }
@@ -578,6 +586,8 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
         if (!_qr.TryGetValue((found.GroupId, found.TillId), out var qr) || qr.Token is null)
             return new(ShopPayStatuses.Closed, null, "Aucun paiement en cours.");
         var result = await ConfirmAsync(found.GroupId, qr.Token, now, ct);
+        if (result.Status == ShopPayStatuses.Failed)
+            _qr[(found.GroupId, found.TillId)] = qr with { Token = null, Error = result.Message, ExpiresAt = now + QrWait };
         return new(result.Status, null, ForCustomer(result), 0m, result.Amount);
     }
 

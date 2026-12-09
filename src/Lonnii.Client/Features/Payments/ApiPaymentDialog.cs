@@ -72,6 +72,15 @@ public sealed class ApiPaymentDialog : Window
     }
 
     private static string TillId => DeviceIdentity.Current;
+    private string? _lastQrError;
+
+    /// <summary>The operator logo drawn smooth (WPF scales big PNGs down roughly by default).</summary>
+    private static Image SharpImage(System.Windows.Media.ImageSource logo)
+    {
+        var image = new Image { Source = logo, Width = 110, Height = 64, Stretch = System.Windows.Media.Stretch.Uniform, SnapsToDevicePixels = true };
+        System.Windows.Media.RenderOptions.SetBitmapScalingMode(image, System.Windows.Media.BitmapScalingMode.HighQuality);
+        return image;
+    }
 
     private void Build()
     {
@@ -82,7 +91,7 @@ public sealed class ApiPaymentDialog : Window
         {
             var tile = new Border
             {
-                Child = new Image { Source = logo, Width = 92, Height = 48, Stretch = System.Windows.Media.Stretch.Uniform },
+                Child = SharpImage(logo),
                 Background = _operator.LogoOnWhite ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Transparent,
                 CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 4, 6, 4), VerticalAlignment = VerticalAlignment.Top,
             };
@@ -180,7 +189,7 @@ public sealed class ApiPaymentDialog : Window
         {
             var till = await _session.Api.GetTillQrAsync(TillId, DeviceIdentity.PosteName);
             _qrImage.Source = QrImage(till.Url);
-            var state = await _session.Api.OpenTillQrAsync(new TillQrOpenRequest(TillId, DeviceIdentity.PosteName, _amount, _reference));
+            var state = await _session.Api.OpenTillQrAsync(new TillQrOpenRequest(TillId, DeviceIdentity.PosteName, _amount, _reference, _operator.LigdiCashId));
             if (state.Status == ShopPayStatuses.Failed) { Say(state.Message ?? "QR indisponible.", "Danger"); return; }
             _qrOpen = true;
             _qrState.Text = "En attente du paiement du client…";
@@ -218,6 +227,16 @@ public sealed class ApiPaymentDialog : Window
                     return;
                 case ShopPayStatuses.Pending:
                     _qrState.Text = "Le client valide sur son téléphone…";
+                    break;
+                case ShopPayStatuses.Waiting:
+                    // The customer's last try did not go through: the cashier sees it too, in red.
+                    if (state.Error is { } error && error != _lastQrError)
+                    {
+                        _lastQrError = error;
+                        Say("Paiement du client non abouti : " + error + " Il peut réessayer avec le même QR code.", "Danger");
+                        System.Media.SystemSounds.Exclamation.Play();
+                    }
+                    _qrState.Text = "En attente du paiement du client…";
                     break;
             }
         }

@@ -42,6 +42,8 @@ public static class PayPage
   .wrap{max-width:420px;margin:0 auto;padding:20px 16px 40px}
   .brand{display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px;font-weight:600;color:#047857;margin-bottom:12px}
   .brand svg{width:16px;height:16px;flex:none}
+  .initials{width:72px;height:72px;margin:0 auto 10px;border-radius:50%;background:#1d4ed8;color:#fff;font-size:28px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .initials.hide{display:none}
   .logo{display:block;width:72px;height:72px;margin:0 auto 10px;border-radius:14px;object-fit:cover;background:#f3f4f6}
   .card{background:#fff;border-radius:14px;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
   .shop{font-size:18px;font-weight:700;text-align:center}
@@ -67,6 +69,7 @@ public static class PayPage
   <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"/><rect x="9" y="11" width="6" height="5" rx="1"/><path d="M10 11V9.5a2 2 0 0 1 4 0V11"/></svg>Paiement sécurisé par Lonnii</div>
   <div class="card">
     <img class="logo hide" id="logo" alt="">
+    <div class="initials hide" id="initials"></div>
     <div class="shop" id="shop">…</div>
     <div id="none" class="muted hide"></div>
     <div id="form" class="hide">
@@ -107,10 +110,22 @@ public static class PayPage
       $('shop').textContent = d.shopName;
       var logo = $('logo');
       logo.onload = function () { logo.className = 'logo'; };
+      // No photo for this shop on our server: its initials instead, so the customer still sees whose page it is.
+      logo.onerror = function () {
+        var i = $('initials');
+        i.textContent = (d.shopName || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0].toUpperCase(); }).join('');
+        i.className = 'initials';
+      };
       logo.src = api + '/logo';
       if (d.waiting) {
         amount = d.amount; $('amount').textContent = fcfa(d.amount);
         $('form').className = ''; $('none').className = 'muted hide';
+        // The cashier already picked the operator: show only that one, chosen.
+        if (d.operatorId === 11 || d.operatorId === 12) {
+          Array.prototype.forEach.call(document.querySelectorAll('.op'), function (b) {
+            if (+b.getAttribute('data-op') === d.operatorId) b.click(); else b.style.display = 'none';
+          });
+        }
       } else {
         $('form').className = 'hide'; $('none').textContent = d.message || ''; $('none').className = 'muted';
       }

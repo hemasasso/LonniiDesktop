@@ -66,13 +66,15 @@ public sealed record ShopPayResult(string Status, string? Token, string? Message
 public sealed record TillQrDto(string TillId, string TillName, string Code, string Url);
 
 /// <summary>The till asks the customer to pay this amount by QR (one sale at a time per till).</summary>
-public sealed record TillQrOpenRequest(string TillId, string? TillName, decimal Amount, string? Reference = null);
+/// <param name="OperatorId">The operator the cashier picked (11 Orange, 12 Moov): the customer's page uses it directly.</param>
+public sealed record TillQrOpenRequest(string TillId, string? TillName, decimal Amount, string? Reference = null, int? OperatorId = null);
 
 /// <summary>What the till sees while it waits: waiting, pending (customer validating), completed, failed, closed.</summary>
-public sealed record TillQrStateDto(string Status, decimal Amount, string? Token, string? Message, DateTime? ExpiresAt, decimal Fee = 0m);
+/// <param name="Error">The customer's last try that did not go through, in the cashier's words (null when none).</param>
+public sealed record TillQrStateDto(string Status, decimal Amount, string? Token, string? Message, DateTime? ExpiresAt, decimal Fee = 0m, string? Error = null);
 
 /// <summary>What the customer's page shows: the shop and, when the till waits, the amount.</summary>
-public sealed record PublicPayPageDto(string ShopName, bool Waiting, decimal? Amount, DateTime? ExpiresAt, string? Message);
+public sealed record PublicPayPageDto(string ShopName, bool Waiting, decimal? Amount, DateTime? ExpiresAt, string? Message, int? OperatorId = null);
 
 public sealed record PublicPayRequest(int OperatorId, string? Phone, string? Otp);
 

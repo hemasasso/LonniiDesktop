@@ -142,7 +142,7 @@
                 <StackPanel x:Name="ShopPayPanel" Visibility="Collapsed">
                     <TextBlock Text="PAIEMENTS MOBILE MONEY" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
                     <!-- This computer's own LigdiCash account (moved from Paramètres, 2026-12-08). -->
-                    <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"
+                    <Border x:Name="LocalLigdiCard" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"
                             BorderThickness="1" CornerRadius="3" Padding="16,12" Margin="0,0,0,8">
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Content="Configurer" VerticalAlignment="Center"

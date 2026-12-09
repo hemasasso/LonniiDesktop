@@ -422,9 +422,13 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
         // Paid in advance: the fee is taken now and given back if the payment does not go through.
         if (!store.Spend(groupId, fee)) return new(ShopPayStatuses.Failed, null, "Crédit paiement épuisé : rechargez.", fee, request.Amount);
 
+        // Every till of the shop shares the same keys: each payment still has its own LigdiCash token, and its
+        // own reference (till's ref + a random tail), so two tills paying in the same second never mix up.
+        var reference = $"{Trim(request.Reference, 40) ?? "V"}-{Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(3))}";
+        request = request with { Reference = reference };
         var keys = store.Keys(groupId)!;
         var created = await gateway.CreateAsync(new SubscriptionPaySettingsDto(true, keys.ApiKey, keys.ApiToken),
-            (int)request.Amount, $"Vente {Trim(shopName, 40)}" + (request.Reference is { Length: > 0 } r ? $" {Trim(r, 20)}" : ""),
+            (int)request.Amount, $"Vente {Trim(shopName, 30)} {reference}",
             phone, request.OperatorId == Orange ? otp : "", request.OperatorId, ct);
         if (created.Token is null)
         {

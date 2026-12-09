@@ -72,6 +72,46 @@ public sealed class ApiPaymentDialog : Window
     }
 
     private static string TillId => DeviceIdentity.Current;
+
+    // --- Waiting spinner, then a green circle with a tick ---------------------------------------
+    private readonly Grid _visual = new() { Width = 64, Height = 64, Margin = new Thickness(0, 14, 0, 4), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+
+    private void ShowSpinner()
+    {
+        _visual.Children.Clear();
+        var arc = new System.Windows.Shapes.Ellipse
+        {
+            Width = 56, Height = 56, StrokeThickness = 6, StrokeDashArray = [7, 4], StrokeDashCap = System.Windows.Media.PenLineCap.Round,
+            RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new System.Windows.Media.RotateTransform(),
+        };
+        arc.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "Accent");
+        _visual.Children.Add(arc);
+        var spin = new System.Windows.Media.Animation.DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.1)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever };
+        arc.RenderTransform.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty, spin);
+        _visual.Visibility = Visibility.Visible;
+    }
+
+    private void HideSpinner() { _visual.Children.Clear(); _visual.Visibility = Visibility.Collapsed; }
+
+    private void ShowSuccess()
+    {
+        _visual.Children.Clear();
+        var green = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x16, 0xA3, 0x4A));
+        _visual.Children.Add(new System.Windows.Shapes.Ellipse { Width = 60, Height = 60, Fill = green });
+        _visual.Children.Add(new System.Windows.Shapes.Path
+        {
+            Data = System.Windows.Media.Geometry.Parse("M 17,32 L 27,42 L 45,22"), Stroke = System.Windows.Media.Brushes.White,
+            StrokeThickness = 6, StrokeStartLineCap = System.Windows.Media.PenLineCap.Round, StrokeEndLineCap = System.Windows.Media.PenLineCap.Round,
+            StrokeLineJoin = System.Windows.Media.PenLineJoin.Round, Width = 64, Height = 64,
+        });
+        _visual.Visibility = Visibility.Visible;
+        var grow = new System.Windows.Media.Animation.DoubleAnimation(0.4, 1, TimeSpan.FromMilliseconds(260));
+        var scale = new System.Windows.Media.ScaleTransform();
+        _visual.RenderTransformOrigin = new Point(0.5, 0.5);
+        _visual.RenderTransform = scale;
+        scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, grow);
+        scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, grow);
+    }
     private string? _lastQrError;
 
     /// <summary>The operator logo drawn smooth (WPF scales big PNGs down roughly by default).</summary>
@@ -118,6 +158,13 @@ public sealed class ApiPaymentDialog : Window
         _tillPanel.Children.Add(Label("Numéro du client"));
         _tillPanel.Children.Add(_phone);
         _phone.PreviewTextInput += (_, e) => e.Handled = !e.Text.All(c => char.IsDigit(c) || c == ' ' || c == '+');
+        // "76 12 34 56": digits in pairs as they are typed.
+        _phone.TextChanged += (_, _) =>
+        {
+            var digits = new string(_phone.Text.Where(char.IsDigit).Take(8).ToArray());
+            var paired = string.Join(" ", Enumerable.Range(0, (digits.Length + 1) / 2).Select(i => digits.Substring(i * 2, Math.Min(2, digits.Length - i * 2))));
+            if (paired != _phone.Text) { _phone.Text = paired; _phone.CaretIndex = paired.Length; }
+        };
         _otpPanel.Children.Add(Label("Code OTP : le client le tape lui-même"));
         _otpPanel.Children.Add(_otp);
         _otpPanel.Children.Add(Muted(_operator.Instruction + " Le code reste caché : le client peut le taper sur le pavé numérique."));
@@ -134,6 +181,7 @@ public sealed class ApiPaymentDialog : Window
         _qrPanel.Children.Add(_qrState);
         root.Children.Add(_qrPanel);
 
+        root.Children.Add(_visual);
         root.Children.Add(_say);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
@@ -174,6 +222,7 @@ public sealed class ApiPaymentDialog : Window
         _qrPanel.Visibility = qr ? Visibility.Visible : Visibility.Collapsed;
         _pay.Visibility = qr ? Visibility.Collapsed : Visibility.Visible;
         _say.Text = "";
+        HideSpinner();
         if (qr) await OpenQrAsync();
         else if (_qrOpen)
         {
@@ -193,6 +242,7 @@ public sealed class ApiPaymentDialog : Window
             if (state.Status == ShopPayStatuses.Failed) { Say(state.Message ?? "QR indisponible.", "Danger"); return; }
             _qrOpen = true;
             _qrState.Text = "En attente du paiement du client…";
+            ShowSpinner();
             _poll?.Cancel();
             _poll = new CancellationTokenSource();
             _ = WatchQrAsync(_poll.Token);
@@ -221,6 +271,7 @@ public sealed class ApiPaymentDialog : Window
                     return;
                 case ShopPayStatuses.Closed:
                     _qrOpen = false;
+                    HideSpinner();
                     _qrState.Text = state.Message ?? "Temps écoulé.";
                     Say("Choisissez à nouveau « QR client » pour relancer, ou passez à la saisie à la caisse.", "TextMuted");
                     _modeTill.IsChecked = true;
@@ -282,6 +333,7 @@ public sealed class ApiPaymentDialog : Window
         if (_token is null) return;
         _again.IsEnabled = false;
         Say("En attente de la confirmation du client…", "TextPrimary");
+        ShowSpinner();
         for (var i = 0; i < (once ? 1 : 15); i++)
         {
             if (!once) await Task.Delay(4000);
@@ -291,6 +343,7 @@ public sealed class ApiPaymentDialog : Window
             if (r.Status == ShopPayStatuses.Completed) { Succeeded(); return; }
             if (r.Status == ShopPayStatuses.Failed)
             {
+                HideSpinner();
                 Say(r.Message ?? "Paiement non abouti.", "Danger");
                 _token = null;
                 _pay.IsEnabled = true;
@@ -299,16 +352,25 @@ public sealed class ApiPaymentDialog : Window
                 return;
             }
         }
+        HideSpinner();
         Say("Pas encore confirmé. Le client valide sur son téléphone, puis « Vérifier à nouveau ». Ne relancez pas un nouveau paiement.", "Warning");
         _again.Visibility = Visibility.Visible;
         _again.IsEnabled = true;
     }
 
-    private void Succeeded()
+    private async void Succeeded()
     {
+        if (_done) return;
         _done = true;
         _poll?.Cancel();
         CustomerDisplayService.Instance.ShowPaymentConfirmed(_amount, _operator.Name);
+        // The green tick for a moment, then the sale is recorded and its receipt comes up to print.
+        _qrImage.Visibility = Visibility.Collapsed;
+        _qrState.Text = "";
+        ShowSuccess();
+        Say($"Paiement reçu : {Money.Format(_amount)}", "Success");
+        _pay.IsEnabled = _cancel.IsEnabled = _again.IsEnabled = false;
+        await Task.Delay(1400);
         DialogResult = true;
     }
 

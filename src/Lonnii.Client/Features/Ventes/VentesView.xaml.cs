@@ -3025,6 +3025,7 @@ public partial class VentesView : UserControl
         }
 
         if (!isFacture && _modePaiement != "mixte") mobileDue = Math.Min(montantPaye, total);
+        var paidOnline = false; // paid through the API: the receipt always comes up to print
         if (!isFacture && (_modePaiement == "mobile_money" || (_modePaiement == "mixte" && mobileDue > 0)))
         {
             // No active, filled-in LigdiCash account on this computer: Mobile Money is recorded
@@ -3049,6 +3050,7 @@ public partial class VentesView : UserControl
                 var ok = apiDialog.ShowDialog() == true;
                 _ = RefreshShopPayAsync();
                 if (!ok) return;
+                paidOnline = true;
             }
             else if (provider is not null && accounts.Count > 0 && op.ThroughLigdiCash)
             {
@@ -3103,7 +3105,7 @@ public partial class VentesView : UserControl
                 vente.MontantTotal, changeGiven, facture: vente.StatutPaiement == "en_attente");
 
             var settings = await _session.GetReceiptSettingsAsync();
-            if (settings.PrintAfterSale(facture: vente.StatutPaiement == "en_attente"))
+            if (paidOnline || settings.PrintAfterSale(facture: vente.StatutPaiement == "en_attente"))
                 await VenteReceiptDialog.ShowForAsync(vente, _session, Window.GetWindow(this));
 
             await LoadAsync();

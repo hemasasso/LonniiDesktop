@@ -45,6 +45,8 @@ public partial class ConfigurationView : UserControl
             var shopPay = new Lonnii.Client.Features.Payments.ShopPayConfigPanel(_session);
             shopPay.NotAllowed += () => ShopPayHost.Visibility = Visibility.Collapsed;
             shopPay.Allowed += () => ShopPayHost.Visibility = Visibility.Visible;
+            // API payments on: they replace this computer's own LigdiCash account, so it is not shown twice.
+            shopPay.EnabledChanged += on => LocalLigdiCard.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             ShopPayHost.Content = shopPay;
         }
 

@@ -140,7 +140,12 @@ public static class PayPage
       check();
     });
   });
-  $('phone').addEventListener('input', check);
+  // "76 12 34 56": the digits in pairs as they are typed.
+  $('phone').addEventListener('input', function () {
+    var d = $('phone').value.replace(/\D/g, '').slice(0, 8);
+    $('phone').value = (d.match(/.{1,2}/g) || []).join(' ');
+    check();
+  });
   $('otp').addEventListener('input', check);
   function follow() {
     var tries = 0;

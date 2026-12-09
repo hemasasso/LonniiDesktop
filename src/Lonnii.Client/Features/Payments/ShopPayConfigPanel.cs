@@ -19,6 +19,8 @@ public sealed class ShopPayConfigPanel : Border
     /// <summary>Raised when the dashboard has not switched API payments on for this shop.</summary>
     public event Action? NotAllowed;
     public event Action? Allowed;
+    /// <summary>The shop's switch (true = on): the per-computer LigdiCash account is then unused, so hidden.</summary>
+    public event Action<bool>? EnabledChanged;
 
     public ShopPayConfigPanel(AppSession session)
     {
@@ -86,6 +88,7 @@ public sealed class ShopPayConfigPanel : Border
         // Not switched on for this shop in the dashboard: the whole section stays out of sight.
         if (!s.Allowed) { NotAllowed?.Invoke(); return; }
         Allowed?.Invoke();
+        EnabledChanged?.Invoke(s.Enabled);
 
         // Switch
         var sw = new CheckBox { Content = "Activer les paiements par l'API", IsChecked = s.Enabled, Margin = new Thickness(0, 10, 0, 0), FontWeight = FontWeights.SemiBold };
@@ -143,6 +146,8 @@ public sealed class ShopPayConfigPanel : Border
 
         // This till's QR
         _body.Children.Add(Bold("QR code de cette caisse"));
+        _body.Children.Add(Hint($"Nom de cette caisse : « {DeviceIdentity.PosteName} ». Pour l'appeler « Caisse 1 », changez « Nom de ce poste » plus bas. "
+            + "Chaque caisse a son propre QR code ; toutes utilisent les mêmes clés de la boutique, et plusieurs paiements en même temps ne se mélangent pas."));
         var qrHost = new StackPanel();
         _body.Children.Add(qrHost);
         _body.Children.Add(Btn("Afficher / imprimer", async () =>

@@ -38,12 +38,13 @@ public partial class ConfigurationView : UserControl
         Show(ConsumptionPanel, Priv.Gestion.ViewConsommation);
         Show(EspaceDataPanel, Priv.Gestion.ManageDonneesEspace);
         ActivityPanel.Visibility = _session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
-        if (_session.IsAdmin || _session.IsAdminGeneral)
+        Show(ShopPayPanel, Priv.Gestion.ManagePaiementsMobile);
+        if (ShopPayPanel.Visibility == Visibility.Visible)
         {
-            // Shown only once the dashboard switches API payments on for this shop.
+            // The API part shows only once the dashboard switches API payments on for this shop.
             var shopPay = new Lonnii.Client.Features.Payments.ShopPayConfigPanel(_session);
-            shopPay.NotAllowed += () => ShopPayPanel.Visibility = Visibility.Collapsed;
-            shopPay.Allowed += () => ShopPayPanel.Visibility = Visibility.Visible;
+            shopPay.NotAllowed += () => ShopPayHost.Visibility = Visibility.Collapsed;
+            shopPay.Allowed += () => ShopPayHost.Visibility = Visibility.Visible;
             ShopPayHost.Content = shopPay;
         }
 
@@ -111,6 +112,9 @@ public partial class ConfigurationView : UserControl
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true });
         Application.Current.Shutdown();
     }
+
+    private void OpenPaymentProviders_Click(object sender, RoutedEventArgs e) =>
+        new Lonnii.Client.Features.Payments.PaymentProvidersDialog(_session.Groupe?.Id) { Owner = Window.GetWindow(this) }.ShowDialog();
 
     private void Show(UIElement panel, string privilege) =>
         panel.Visibility = _session.Can(privilege) ? Visibility.Visible : Visibility.Collapsed;

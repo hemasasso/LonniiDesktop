@@ -45,4 +45,7 @@
     <ProjectReference Include="..\Lonnii.Shared\Lonnii.Shared.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Features\ShopPayments\Assets\*.png" LogicalName="paylogo.%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

@@ -1459,7 +1459,8 @@ public partial class VentesView : UserControl
         if (EmballagesRow is null || EmballagesText is null) return; // still loading the XAML
         var owed = OwedBefore();
         var pris = EmballagesPris;
-        if (!EmballagesSuivi || (_cart.Count == 0 && owed == 0))
+        // Nothing returnable in the cart, nothing owed, nothing typed: no emballages line at all.
+        if (!EmballagesSuivi || (pris == 0 && owed == 0 && _retours.Count == 0))
         {
             EmballagesRow.Visibility = Visibility.Collapsed;
             RefreshClientDueText();

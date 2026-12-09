@@ -429,7 +429,7 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
         if (created.Token is null)
         {
             if (fee > 0) store.AddCredit(groupId, fee, null, "Paiement non abouti : frais rendus", now);
-            return new(ShopPayStatuses.Failed, null, created.Error, 0m, request.Amount);
+            return new(ShopPayStatuses.Failed, null, ForCashier(created.Error), 0m, request.Amount);
         }
 
         store.SaveOpen(new ShopPayEntry(created.Token, groupId, kind, request.Amount, fee, request.OperatorId, phone[^4..], now,
@@ -471,7 +471,7 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
                         store.AddCredit(groupId, entry.Amount, null, $"Recharge payée dans l'application, réf. {token}", now);
                     return new(ShopPayStatuses.Completed, token, entry.Kind == ShopPayKinds.TopUp ? "Crédit rechargé." : "Paiement reçu.", entry.Fee, entry.Amount);
                 case "notcompleted":
-                    var error = SubscriptionPayService.Explain(answer.Text, (int)entry.Amount)
+                    var error = ForCashier(SubscriptionPayService.Explain(answer.Text, (int)entry.Amount))
                                 ?? "Paiement non abouti : refusé, annulé ou solde insuffisant. Rien n'a été débité.";
                     store.Settle(entry with { Status = ShopPayStatuses.Failed, CompletedAt = now, Error = error });
                     if (entry.Fee > 0) store.AddCredit(groupId, entry.Fee, null, "Paiement non abouti : frais rendus", now);
@@ -562,8 +562,8 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
                 request.Phone, request.Otp, qr.Reference, found.TillId), ShopPayKinds.Qr, now, ct);
             if (result.Token is not null) _qr[key] = qr with { Token = result.Token, Message = result.Message };
             else _qr[key] = qr with { Message = result.Message };
-            // The customer never sees Lonnii's fee nor the payment's reference.
-            return result with { Token = null, Fee = 0m };
+            // The customer never sees Lonnii's fee nor the payment's reference, nor the shop's own problems.
+            return result with { Token = null, Fee = 0m, Message = ForCustomer(result) };
         }
         finally
         {
@@ -578,7 +578,25 @@ public sealed class ShopPayService(ShopPayStore store, SubscriptionPayStore lonn
         if (!_qr.TryGetValue((found.GroupId, found.TillId), out var qr) || qr.Token is null)
             return new(ShopPayStatuses.Closed, null, "Aucun paiement en cours.");
         var result = await ConfirmAsync(found.GroupId, qr.Token, now, ct);
-        return new(result.Status, null, result.Message, 0m, result.Amount);
+        return new(result.Status, null, ForCustomer(result), 0m, result.Amount);
+    }
+
+    public const string Unavailable = "Cette méthode de paiement est momentanément indisponible.";
+
+    /// <summary>LigdiCash down / refusing the shop's keys (its Code00): the cashier is told to call Lonnii.</summary>
+    internal static string? ForCashier(string? message) =>
+        message is not null && (message.Contains("Code00") || message.Contains("momentanément indisponible"))
+            ? Unavailable + " Contactez Lonnii."
+            : message;
+
+    /// <summary>What the customer on the QR page reads: the shop's own problems (credit, keys, LigdiCash
+    /// down, "contactez Lonnii") become one plain sentence; their own mistakes (OTP, amount) stay as they are.</summary>
+    internal static string? ForCustomer(ShopPayResult result)
+    {
+        if (result.Status != ShopPayStatuses.Failed || result.Message is not { } m) return result.Message;
+        var shopSide = m.Contains("Contactez") || m.Contains("contactez") || m.Contains("Crédit paiement")
+            || m.Contains("Clés") || m.Contains("pas encore") || m.Contains("indisponible") || m.Contains("Code00");
+        return shopSide ? Unavailable : m;
     }
 
     // --- Credit top-up (to Lonnii's account) ---

@@ -76,8 +76,24 @@ public sealed class ApiPaymentDialog : Window
     private void Build()
     {
         var root = new StackPanel { Margin = new Thickness(26, 22, 26, 24) };
-        root.Children.Add(new TextBlock { Text = _operator.Name, FontSize = 16, FontWeight = FontWeights.SemiBold });
-        root.Children.Add(new TextBlock { Text = Money.Format(_amount), FontSize = 34, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 2, 0, 4) });
+        // Name + amount on the left, the operator's logo on the right (white tile for Orange), as in the old window.
+        var head = new DockPanel();
+        if (MobileMoneyPaymentDialog.LoadLogo(_operator.Logo) is { } logo)
+        {
+            var tile = new Border
+            {
+                Child = new Image { Source = logo, Width = 92, Height = 48, Stretch = System.Windows.Media.Stretch.Uniform },
+                Background = _operator.LogoOnWhite ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Transparent,
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 4, 6, 4), VerticalAlignment = VerticalAlignment.Top,
+            };
+            DockPanel.SetDock(tile, Dock.Right);
+            head.Children.Add(tile);
+        }
+        var left = new StackPanel();
+        left.Children.Add(new TextBlock { Text = _operator.Name, FontSize = 16, FontWeight = FontWeights.SemiBold });
+        left.Children.Add(new TextBlock { Text = Money.Format(_amount), FontSize = 34, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 2, 0, 4) });
+        head.Children.Add(left);
+        root.Children.Add(head);
         var fee = ShopPayFees.For(_amount, _status.FeePercent, _status.FeeThreshold);
         if (_seeFee)
             root.Children.Add(Muted(fee > 0 ? $"Frais Lonnii : {Money.Format(fee)} (pris sur le crédit paiements)" : "Pas de frais Lonnii sur ce montant."));

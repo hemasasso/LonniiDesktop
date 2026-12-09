@@ -34,14 +34,14 @@ public static class ShopPayAppEndpoints
 
         g.MapPut("/keys", (ShopPayKeysRequest request, GroupScope scope, Ctx c, CancellationToken ct) =>
             c.Run(() => c.Call<ShopPayStatusDto>(scope.GroupId, HttpMethod.Put, "keys", request, s => s.SetKeys(scope.GroupId, request), ct)))
-            .RequireGroupScope().RequireGroupAdmin();
+            .RequireGroupScope().RequirePrivilege(Priv.Gestion.ManagePaiementsMobile);
 
         g.MapPut("/activation", async (ShopPayActivationRequest request, GroupScope scope, Ctx c, CancellationToken ct) =>
         {
             var by = await c.Db.Users.AsNoTracking().Where(u => u.IdUser == scope.UserId).Select(u => u.Email).FirstOrDefaultAsync(ct);
             var r = request with { By = by };
             return await c.Run(() => c.Call<ShopPayStatusDto>(scope.GroupId, HttpMethod.Put, "activation", r, s => s.SetActivation(scope.GroupId, r, DateTime.UtcNow), ct));
-        }).RequireGroupScope().RequireGroupAdmin();
+        }).RequireGroupScope().RequirePrivilege(Priv.Gestion.ManagePaiementsMobile);
 
         g.MapPost("/pay", async (ShopPayRequest request, GroupScope scope, Ctx c, CancellationToken ct) =>
         {
@@ -84,7 +84,7 @@ public static class ShopPayAppEndpoints
             var name = await ShopName(c.Db, scope.GroupId, ct);
             return await c.Run(() => c.Call<ShopPayResult>(scope.GroupId, HttpMethod.Post, "topup", request,
                 s => s.TopUpAsync(scope.GroupId, name, request, DateTime.UtcNow, ct), ct));
-        }).RequireGroupScope().RequireGroupAdmin();
+        }).RequireGroupScope().RequirePrivilege(Priv.Gestion.ManagePaiementsMobile);
 
         g.MapGet("/log", (string? month, GroupScope scope, Ctx c, CancellationToken ct) =>
         {

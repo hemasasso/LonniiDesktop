@@ -300,6 +300,7 @@ public static class PrivilegeCatalog
         yield return new(Priv.Gestion.ManageParametresStock, "Gérer les paramètres de stock", "Vente par fraction, suivi des emballages, leur unité et le crédit d'emballages", config, false);
         yield return new(Priv.Gestion.ManageRecuFacture, "Gérer reçus et factures", "Logo, QR code, nom de l'entreprise, titre et notes des reçus et factures", config, false);
         yield return new(Priv.Gestion.ManagePoste, "Gérer ce poste", "Nom de l'ordinateur et type de poste (classique ou caisse tactile)", config, false);
+        yield return new(Priv.Gestion.ManagePaiementsMobile, "Gérer les paiements mobile money", "Compte LigdiCash, paiements par l'API, crédit paiements et QR des caisses", config, false);
         yield return new(Priv.Gestion.ManageEcranClient, "Gérer l'écran client", "Configurer l'affichage client branché sur ce poste", config, false);
         yield return new(Priv.Gestion.ManageBilanAutomatique, "Gérer le bilan automatique", "Activer ou désactiver le calcul automatique du bilan", config, false);
         yield return new(Priv.Gestion.ViewConsommation, "Voir la consommation des données", "Consulter le volume de données de l'espace", config, false);

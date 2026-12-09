@@ -251,10 +251,12 @@ public static class Priv
         public const string ManageParametresStock = "can_manage_parametres_stock";
         /// <summary>This computer's own settings: its name and classic / touch POS mode.</summary>
         public const string ManagePoste = "can_manage_poste";
+        /// <summary>Mobile Money setup: this computer's LigdiCash account and the shop's payments through the API.</summary>
+        public const string ManagePaiementsMobile = "can_manage_paiements_mobile";
 
         public static readonly IReadOnlyList<string> ConfigurationSections =
         [
-            ManageDevise, ManageParametresVente, ManageParametresStock, ManageRecuFacture, ManagePoste,
+            ManageDevise, ManageParametresVente, ManageParametresStock, ManageRecuFacture, ManagePoste, ManagePaiementsMobile,
             ManageEcranClient, ManageBilanAutomatique, ViewConsommation, ManageDonneesEspace, ViewConnexion,
         ];
 

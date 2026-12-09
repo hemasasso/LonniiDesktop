@@ -157,6 +157,20 @@ public static class ShopPayEndpoints
             var names = Names(db);
             return Results.Ok(await service.PayQrAsync(code, request, id => names(id), DateTime.UtcNow, ct));
         });
+        // The shop's logo (its espace photo) for the pay page, found by code: the shop's id never shows.
+        g.MapGet("/logo", async (string code, HttpContext http, ShopPayStore store, LonniiDbContext db,
+            Lonnii.Api.Features.Images.ImageStorageService images, CancellationToken ct) =>
+        {
+            if (Limited(http, code, pay: false) is { } slow) return slow;
+            if (store.ByCode(code) is not { } found) return Results.NotFound();
+            var photoUrl = await db.Groupes.Where(x => x.Id == found.GroupId).Select(x => x.PhotoUrl).FirstOrDefaultAsync(ct);
+            var fileName = photoUrl?.Split('/').LastOrDefault();
+            if (string.IsNullOrEmpty(fileName)) return Results.NotFound();
+            var stream = images.OpenRead(Lonnii.Api.Features.Images.ImageStorageService.Folders.EspacePhotos, fileName);
+            http.Response.Headers.CacheControl = "public, max-age=3600";
+            return stream is null ? Results.NotFound()
+                : Results.File(stream, Lonnii.Api.Features.Images.ImageStorageService.ContentTypeFor(fileName));
+        });
         g.MapGet("/result", async (string code, HttpContext http, ShopPayService service, CancellationToken ct) =>
         {
             if (Limited(http, code, pay: false) is { } slow) return slow;

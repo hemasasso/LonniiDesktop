@@ -400,6 +400,7 @@ if (databaseOptions.IsPostgres)
 {
     Lonnii.Api.Features.ShopPayments.ShopPayEndpoints.MapShopPayPublic(app);
     Lonnii.Api.Features.ShopPayments.PayPage.MapPayPage(app);
+    Lonnii.Api.Features.ShopPayments.PayPage.MapPayLogos(app);
 }
 
 /// <summary>Lets a client confirm it is talking to a Lonnii host before signing in.</summary>

@@ -67,13 +67,10 @@ public partial class ParametresView : UserControl
 
         // Gated the same way: the API refuses these writes to anyone but an admin, so showing
         // the entry to a member only advertises a locked door.
-        PaymentSettingsPanel.Visibility = _session.IsAdmin && PaymentProviderRegistry.SettingsVisible ? Visibility.Visible : Visibility.Collapsed;
 
         PopulatePrivileges();
     }
 
-    private void OpenPaymentProviders_Click(object sender, RoutedEventArgs e) =>
-        new PaymentProvidersDialog(_session.Groupe?.Id) { Owner = Window.GetWindow(this) }.ShowDialog();
 
     /// <summary>Opens the members/roles/privileges screen. Refreshes afterwards so a member
     /// added or removed there is reflected in this screen's own "Membres" count above, and so

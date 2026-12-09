@@ -49,7 +49,7 @@ public partial class MobileMoneyPaymentDialog : Window
 
         if (_accounts.Count > 1)
         {
-            AccountPanel.Visibility = Visibility.Visible;
+            AccountPanel.Visibility = Visibility.Collapsed; // the account is set in Configuration, not per sale
             foreach (var a in _accounts)
                 AccountCombo.Items.Add(a.Label);
             AccountCombo.SelectedIndex = 0;
@@ -109,7 +109,7 @@ public partial class MobileMoneyPaymentDialog : Window
     private MobileOperator SelectedOperator => OperatorCombo.SelectedItem as MobileOperator ?? _operators[0];
 
     private PaymentProviderSettings SelectedAccount =>
-        _accounts.Count == 1 ? _accounts[0] : _accounts[AccountCombo.SelectedIndex];
+        _accounts[0] /* the till's account, chosen in Configuration */;
 
     private bool IsOrange => SelectedOperator.NeedsOtp;
 
@@ -119,7 +119,7 @@ public partial class MobileMoneyPaymentDialog : Window
         var charged = op.ThroughLigdiCash;
         ShowOperatorBrand(op);
 
-        AccountPanel.Visibility = charged && _accounts.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        AccountPanel.Visibility = charged && false ? Visibility.Visible : Visibility.Collapsed;
         PhonePanel.Visibility   = charged ? Visibility.Visible : Visibility.Collapsed;
         OtpPanel.Visibility     = op.NeedsOtp ? Visibility.Visible : Visibility.Collapsed;
         OtpHintRun.Text         = $"— {op.Name}";
@@ -154,7 +154,7 @@ public partial class MobileMoneyPaymentDialog : Window
         new System.Windows.Media.SolidColorBrush(
             (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex ?? fallback));
 
-    private static System.Windows.Media.Imaging.BitmapImage? LoadLogo(string? file)
+    internal static System.Windows.Media.Imaging.BitmapImage? LoadLogo(string? file)
     {
         if (file is null) return null;
         try

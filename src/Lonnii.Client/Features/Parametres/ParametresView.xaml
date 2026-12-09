@@ -125,23 +125,6 @@
                     </Border>
                 </StackPanel>
 
-                <!-- Moyens de paiement: LigdiCash (Mobile Money). Admins only; see PaymentProviderRegistry.SettingsVisible. -->
-                <StackPanel x:Name="PaymentSettingsPanel" Visibility="Collapsed">
-                    <TextBlock Text="MOYENS DE PAIEMENT" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />
-                    <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Border}"
-                            BorderThickness="1" CornerRadius="3" Padding="16,12">
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Configurer" VerticalAlignment="Center"
-                                    Style="{StaticResource SecondaryButton}" Click="OpenPaymentProviders_Click" />
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="Mobile Money par LigdiCash" FontWeight="SemiBold" />
-                                <TextBlock Style="{StaticResource PageSubtitle}" TextWrapping="Wrap"
-                                           Text="Orange Money, Moov Money… encaissés directement depuis la caisse. Non configuré : Mobile Money s'enregistre comme aujourd'hui." />
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-                </StackPanel>
-
                 <!-- Take the espace off this computer only (admins; online-mode shops, the API checks). -->
                 <StackPanel x:Name="RemoveLocalPanel" Visibility="Collapsed">
                     <TextBlock Text="RETIRER DE CET ORDINATEUR" Style="{StaticResource SectionHeader}" Margin="0,20,0,6" />

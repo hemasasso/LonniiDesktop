@@ -92,6 +92,14 @@ public partial class PaymentProvidersDialog : Window
         };
         header.Children.Add(enabled);
         panel.Children.Add(header);
+        // One active account per kind on this computer: it is the account this till uses, so the
+        // payment window never asks the cashier to pick one (user's decision, 2026-12-08).
+        enabled.Checked += (_, _) =>
+        {
+            foreach (var other in host.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>()
+                         .SelectMany(p => p.Children.OfType<DockPanel>()).SelectMany(d => d.Children.OfType<CheckBox>()))
+                if (!ReferenceEquals(other, enabled) && (string)other.Content == "Activer") other.IsChecked = false;
+        };
 
         panel.Children.Add(FieldLabel("Nom du compte"));
         var label = new TextBox

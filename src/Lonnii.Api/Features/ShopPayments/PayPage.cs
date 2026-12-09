@@ -18,6 +18,17 @@ public static class PayPage
             return Results.Content(Html, "text/html; charset=utf-8");
         }).AllowAnonymous().ExcludeFromDescription();
 
+    /// <summary>The Orange Money / Moov Money logos on the operator buttons (built into the API, cached a day).</summary>
+    public static void MapPayLogos(this IEndpointRouteBuilder app) =>
+        app.MapGet("/p/img/{name}", (string name, HttpContext http) =>
+        {
+            if (name is not ("orange-money.png" or "moov-money.png")) return Results.NotFound();
+            var stream = typeof(PayPage).Assembly.GetManifestResourceStream("paylogo." + name);
+            if (stream is null) return Results.NotFound();
+            http.Response.Headers.CacheControl = "public, max-age=86400";
+            return Results.Stream(stream, "image/png");
+        }).AllowAnonymous().ExcludeFromDescription();
+
     private const string Html = """
 <!DOCTYPE html>
 <html lang="fr">
@@ -29,13 +40,17 @@ public static class PayPage
 <style>
   *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f3f4f6;color:#111827}
   .wrap{max-width:420px;margin:0 auto;padding:20px 16px 40px}
-  .brand{font-size:13px;color:#6b7280;text-align:center;margin-bottom:12px}
+  .brand{display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px;font-weight:600;color:#047857;margin-bottom:12px}
+  .brand svg{width:16px;height:16px;flex:none}
+  .logo{display:block;width:72px;height:72px;margin:0 auto 10px;border-radius:14px;object-fit:cover;background:#f3f4f6}
   .card{background:#fff;border-radius:14px;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
   .shop{font-size:18px;font-weight:700;text-align:center}
   .amount{font-size:34px;font-weight:800;text-align:center;margin:10px 0 18px}
   .muted{color:#6b7280;font-size:14px;text-align:center}
   .ops{display:flex;gap:10px;margin-bottom:14px}
   .op{flex:1;padding:14px 8px;border:2px solid #e5e7eb;border-radius:10px;background:#fff;font-size:15px;font-weight:700;cursor:pointer}
+  .op img{display:block;height:34px;max-width:100%;margin:0 auto 6px;object-fit:contain}
+  .op span{display:block;font-size:13px}
   .op.on.orange{border-color:#ff7900;background:#fff4eb} .op.on.moov{border-color:#0057a8;background:#eef5ff}
   label{display:block;font-size:13px;font-weight:600;margin:10px 0 6px}
   input{width:100%;padding:14px;font-size:18px;border:1px solid #d1d5db;border-radius:10px;letter-spacing:1px}
@@ -49,15 +64,16 @@ public static class PayPage
 </head>
 <body>
 <div class="wrap">
-  <div class="brand">Paiement sécurisé par Lonnii</div>
+  <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"/><rect x="9" y="11" width="6" height="5" rx="1"/><path d="M10 11V9.5a2 2 0 0 1 4 0V11"/></svg>Paiement sécurisé par Lonnii</div>
   <div class="card">
+    <img class="logo hide" id="logo" alt="">
     <div class="shop" id="shop">…</div>
     <div id="none" class="muted hide"></div>
     <div id="form" class="hide">
       <div class="amount" id="amount"></div>
       <div class="ops">
-        <button type="button" class="op orange" data-op="11">Orange Money</button>
-        <button type="button" class="op moov" data-op="12">Moov Money</button>
+        <button type="button" class="op orange" data-op="11"><img src="/p/img/orange-money.png" alt=""><span>Orange Money</span></button>
+        <button type="button" class="op moov" data-op="12"><img src="/p/img/moov-money.png" alt=""><span>Moov Money</span></button>
       </div>
       <label for="phone">Votre numéro</label>
       <input id="phone" inputmode="numeric" autocomplete="tel" maxlength="14" placeholder="70 00 00 00">
@@ -89,6 +105,9 @@ public static class PayPage
       if (!x.ok) { $('shop').textContent = 'Code inconnu'; $('none').textContent = x.d.error || 'Ce code n\'existe pas.'; $('none').className = 'muted'; return; }
       var d = x.d;
       $('shop').textContent = d.shopName;
+      var logo = $('logo');
+      logo.onload = function () { logo.className = 'logo'; };
+      logo.src = api + '/logo';
       if (d.waiting) {
         amount = d.amount; $('amount').textContent = fcfa(d.amount);
         $('form').className = ''; $('none').className = 'muted hide';
